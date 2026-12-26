@@ -111,6 +111,19 @@ const auditOf = (migrator: Client, table: string) =>
     [table],
   );
 
+const eventAuditOf = (migrator: Client) =>
+  rowsOf<{
+    op: string;
+    row_id: string;
+    changed_columns: string[] | null;
+    xact_id: string;
+  }>(
+    migrator,
+    `select op, row_id, changed_columns, xact_id::text from audit_log
+     where table_name = $1 order by audit_log.xact_id, audit_log.xact_seq`,
+    ['event'],
+  );
+
 const STATE_TABLES = [
   'domain_event',
   'audit_log',
@@ -1217,6 +1230,66 @@ describe('events and time', () => {
       }
     },
   );
+
+  const eventId = E.winter.rehearsal2;
+  for (const { name, first, expected } of [
+    {
+      name: 'concurrent cancellations update the status and emit event.cancelled only once',
+      first: 'cancelled',
+      expected: [
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'scheduled' },
+        ],
+      ],
+    },
+    {
+      name: 'a concurrent cancellation reports the tentative status committed first',
+      first: 'tentative',
+      expected: [
+        [
+          'event.changed',
+          { eventId, changedFields: ['status'], scheduleChanged: false },
+        ],
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'tentative' },
+        ],
+      ],
+    },
+  ] as const) {
+    dbTest(`event.set_status: ${name}`, async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { holdFirst, written } = holdUntilBlocked(setEventStatusCommand);
+      const results = await Promise.all([
+        run(pool, holdFirst, { eventId, status: first }),
+        written.then(() =>
+          run(pool, setEventStatusCommand, {
+            eventId: eventId.toUpperCase(),
+            status: 'cancelled',
+          }),
+        ),
+      ]);
+
+      const events = await eventsOf(migrator);
+      expect(events.map((e) => [e.type, e.payload])).toEqual(expected);
+      expect(results).toEqual([
+        { changed: true },
+        { changed: first === 'tentative' },
+      ]);
+      expect((await eventRow(migrator, eventId))?.status).toBe('cancelled');
+      expect(
+        (await eventAuditOf(migrator)).filter((r) => r.op === 'update'),
+      ).toEqual(
+        events.map((e) => ({
+          op: 'update',
+          row_id: eventId,
+          changed_columns: ['status'],
+          xact_id: e.xact_id,
+        })),
+      );
+    });
+  }
 });
 
 describe('event types and productions', () => {
