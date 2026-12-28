@@ -594,7 +594,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 - **Project tracking (2026-10-11):**
   - **Where things live:**
-    - One user-owned GitHub Project, **"Tactus"**, linked to `richard-berg/tactus`.
+    - One user-owned GitHub Project, **"Tactus"** (`richard-berg` project #1), linked to `tactus-project/tactus`.
     - `scripts/setup-project.ps1` creates the milestones, the project, and its fields. Run `gh auth refresh -s project` first.
     - Labels are kept as code in `.github/labels.json` and synced by `scripts/sync-labels.ps1` and the `Sync labels` workflow.
     - Issue forms are in `.github/ISSUE_TEMPLATE/`.
