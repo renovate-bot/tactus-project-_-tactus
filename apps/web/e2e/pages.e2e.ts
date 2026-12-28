@@ -15,6 +15,12 @@ import {
   type Problems,
 } from './fixtures.ts';
 
+import { signIn } from './signin.ts';
+
+test.beforeEach(async ({ page }) => {
+  await signIn(page);
+});
+
 const REACHABLE = 'The server is reachable';
 const UNREACHABLE = 'We can’t reach the server right now.';
 
@@ -36,7 +42,7 @@ const PAGES: {
     name: 'home-unreachable',
     path: '/',
     prepare: stopApi,
-    settled: (page) => expect(page.getByRole('button')).toBeVisible(),
+    settled: (page) => expect(page.getByRole('button')).toHaveCount(2),
   },
   {
     name: 'home-problem',
