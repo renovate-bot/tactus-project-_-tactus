@@ -3,6 +3,7 @@
 import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
   getAttendancePolicy,
+  MIGRATIONS_FOLDER,
   schema,
   sensitiveColumns,
   uuidv7,
@@ -44,11 +45,16 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
   SYNTHETIC_POLICY_EVENTS,
+  withNow,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test, vi } from 'vitest';
 import type { CommandContext } from '../context.ts';
+import { defineCommand } from '../define.ts';
 import {
   CommandForbidden,
   CommandNotFound,
@@ -57,11 +63,15 @@ import {
 } from '../errors.ts';
 import { commands } from '../registry.ts';
 import { runCommand, withReadTransaction } from '../run.ts';
-import { setEventStatusCommand } from '../schedule/index.ts';
+import {
+  setEventStatusCommand,
+  transitionProductionCommand,
+} from '../schedule/index.ts';
 import { context } from '../testing/fixtures.ts';
 import {
   configureAttendancePolicyCommand,
   evaluateAttendancePolicy,
+  recordRsvpCommand,
 } from './index.ts';
 
 const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
@@ -525,6 +535,190 @@ describe('parity with cantori-attendance', () => {
   });
 });
 
+describe('attendance scoring cutoffs', () => {
+  const { r1, r2 } = E.marked;
+  const productionId = POLICY_PRODUCTIONS.marked;
+  const cancel = (pool: Pool, when: Temporal.Instant) =>
+    runCommand(
+      pool,
+      inOrg({ clock: new FixedClock(when) }),
+      transitionProductionCommand,
+      {
+        productionId,
+        to: 'cancelled',
+      },
+    );
+  const reopen = (pool: Pool, when: Temporal.Instant) =>
+    runCommand(
+      pool,
+      inOrg({ clock: new FixedClock(when) }),
+      transitionProductionCommand,
+      {
+        productionId,
+        to: 'confirmed',
+        backward: true,
+      },
+    );
+  const answer = (
+    pool: Pool,
+    orgPersonId: string,
+    value: 'yes' | 'no',
+    recordedAt: string,
+    note?: string,
+  ) =>
+    runCommand(pool, inOrg(), recordRsvpCommand, {
+      orgPersonId,
+      eventId: r1,
+      value,
+      recordedAt,
+      note,
+    });
+  const kind = (result: PolicyEvaluation, id: string) =>
+    person(result, id).absences.find((a) => a.eventId === r1)?.kind;
+  const before = '2026-10-08T22:59:59Z';
+  const after = '2026-10-27T12:00:00Z';
+
+  dbTest(
+    'saving a no preserves prior notice, but the latest save controls visibility and write order',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb);
+      const id = H.soprano2;
+      const note = canary('rsvp-note');
+      await answer(pool, id, 'no', before);
+      await answer(pool, id, 'no', after, note);
+      expect(await answer(pool, id, 'yes', '2026-10-20T12:00:00Z')).toEqual({
+        outcome: 'superseded',
+      });
+      const result = await evaluate(pool, r1);
+      expect(kind(result, id)).toBe('marked');
+      expectNoCanaries(result, [note]);
+      expect(
+        kind(
+          await evaluate(pool, r1, {
+            now: at(after).subtract({ microseconds: 1 }),
+          }),
+          id,
+        ),
+      ).toBe('awol');
+      expect(kind(await evaluate(pool, r1, { now: at(after) }), id)).toBe(
+        'marked',
+      );
+
+      // A new no after actually changing the answer is late, even on a timestamp tie.
+      await answer(pool, id, 'yes', after);
+      await answer(pool, id, 'no', after);
+      expect(kind(await evaluate(pool, r1), id)).toBe('awol');
+    },
+  );
+
+  dbTest(
+    'an imported no keeps its scoring exception through note edits only',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb);
+      const id = H.soprano4;
+      await answer(pool, id, 'no', after, 'Synthetic note');
+      await answer(pool, id, 'no', '2026-10-28T12:00:00Z');
+      expect(kind(await evaluate(pool, r1), id)).toBe('marked');
+      await answer(pool, id, 'yes', '2026-10-29T12:00:00Z');
+      await answer(pool, id, 'no', '2026-10-30T12:00:00Z');
+      expect(kind(await evaluate(pool, r1), id)).toBe('awol');
+    },
+  );
+
+  dbTest(
+    'every scope keeps only events started strictly before cancellation, including on a second cancellation',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb);
+      const start = at('2026-10-15T23:00:00Z');
+      await cancel(pool, start);
+      await expect(evaluate(pool, r2)).rejects.toMatchObject({
+        code: 'event_not_counted',
+      });
+      const scopeEvents = async (anchor: string) => {
+        const result = await evaluate(pool, anchor);
+        expect(person(result, H.soprano5).pointsSoFar).toBe('1');
+        return result.events
+          .filter((event) =>
+            Object.values<string>(E.marked).includes(event.eventId),
+          )
+          .map((event) => event.eventId);
+      };
+      expect(await scopeEvents(r1)).toEqual([r1]);
+      await configure(pool, { scope: 'season' });
+      expect(await scopeEvents(E.retreat.retreat)).toEqual([r1]);
+      await configure(pool, { scope: 'rolling_window', windowDays: 30 });
+      expect(await scopeEvents(E.retreat.retreat)).toEqual([r1]);
+
+      await reopen(pool, start);
+      await configure(pool);
+      expect(
+        (await evaluate(pool, r2)).events.map((event) => event.eventId),
+      ).toEqual(Object.values(E.marked));
+      await cancel(pool, start.add({ microseconds: 1 }));
+      expect(
+        (await evaluate(pool, r2)).events.map((event) => event.eventId),
+      ).toEqual([r1, r2]);
+    },
+  );
+
+  dbTest(
+    'the backfill handles ISO year zero and recovers the last cancellation even when clocks go backwards',
+    async ({ freshDb }) => {
+      const { pool, migrator } = await seeded(freshDb);
+      const id = H.soprano2;
+      const yearZero = '0000-02-29T12:34:56.123456Z';
+      await answer(pool, id, 'no', yearZero);
+      await answer(pool, id, 'no', after, 'Synthetic note');
+      await answer(pool, H.maybe1, 'no', before);
+      await answer(pool, H.maybe1, 'no', after, 'Synthetic note');
+      const start = at('2026-10-15T23:00:00Z');
+      await cancel(pool, start.add({ microseconds: 1 }));
+      await reopen(pool, start.add({ microseconds: 2 }));
+      await cancel(pool, start);
+
+      // Emulate the newly added nullable columns on old rows.
+      await query(
+        migrator,
+        'update rsvp set answer_changed_at = null, answer_imported = null',
+      );
+      await query(
+        migrator,
+        'update production set cancelled_at = null where id = $1',
+        [productionId],
+      );
+      await expect(evaluate(pool, r1)).rejects.toMatchObject({
+        code: 'event_not_counted',
+      });
+
+      const backfill = await readFile(
+        join(MIGRATIONS_FOLDER, '0094_attendance_scoring_backfill.sql'),
+        'utf8',
+      );
+      await withNow(migrator, async () => {
+        await migrator.query(backfill);
+        expect(
+          (await migrator.query('select public.tactus_org_id() as tenant'))
+            .rows,
+        ).toEqual([{ tenant: null }]);
+      });
+      const [restored] = await query<{ exact: boolean }>(
+        migrator,
+        `select answer_changed_at = '0001-02-29 12:34:56.123456+00 BC'::timestamptz as exact
+         from rsvp where org_id = $1 and org_person_id = $2 and event_id = $3`,
+        [ORG_A, id, r1],
+      );
+      expect(restored?.exact).toBe(true);
+      const result = await evaluate(pool, r1);
+      expect(result.events.map((event) => event.eventId)).toEqual([r1]);
+      expect(kind(result, id)).toBe('marked');
+      expect(kind(result, H.maybe1)).toBe('marked');
+      // No change events for these legacy fixture rows. Use their original recorded_at and source.
+      expect(kind(result, H.soprano3)).toBe('awol');
+      expect(kind(result, H.soprano4)).toBe('marked');
+    },
+  );
+});
+
 describe('projection and leave', () => {
   dbTest('a leave mark beats an RSVP no', async ({ freshDb }) => {
     const { migrator, pool } = await seeded(freshDb);
@@ -815,6 +1009,81 @@ describe('attendance_policy.configure', () => {
       );
     },
   );
+
+  for (const op of ['insert', 'update'] as const) {
+    dbTest(
+      `concurrent identical policies ${op} the ladder and emit only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        if (op === 'update') {
+          await configure(pool, { name: 'Synthetic previous', steps: [] });
+        }
+        const audit = () =>
+          query(
+            migrator,
+            `select table_name, op from audit_log
+             where table_name in ('escalation_ladder', 'escalation_step')
+             order by xact_id, xact_seq`,
+          );
+        const priorEvents = (await events(migrator)).length;
+        const priorWrites = (await audit()).length;
+        const written = Promise.withResolvers<undefined>();
+        const first = defineCommand({
+          ...configureAttendancePolicyCommand,
+          async handler(tx, ctx, input) {
+            const result = await configureAttendancePolicyCommand.handler(
+              tx,
+              ctx,
+              input,
+            );
+            written.resolve(undefined);
+            // Keep the write uncommitted until Postgres sees the second configure waiting.
+            const waiters = async () => {
+              const { rows } = await tx.execute(sql`
+                select 1 from pg_locks
+                where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+              `);
+              return rows;
+            };
+            await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+            return result;
+          },
+        });
+        const input = { ...CANTORI, ensembleId: POLICY_ENSEMBLE };
+        // Equivalent UUID spellings must also serialize.
+        const secondId =
+          op === 'insert' ? POLICY_ENSEMBLE : POLICY_ENSEMBLE.toUpperCase();
+        const [applied, repeated] = await Promise.all([
+          runCommand(pool, inOrg(), first, input),
+          written.promise.then(() => configure(pool, {}, secondId)),
+        ]);
+        expect(applied.changed).toBe(true);
+        const { ladderId } = applied;
+        expect(repeated).toEqual({ ladderId, changed: false });
+        const stored = await withReadTransaction(pool, inOrg(), (db) =>
+          getAttendancePolicy(db, POLICY_ENSEMBLE),
+        );
+        expect(stored).toEqual({ ...input, id: ladderId });
+        expect((await events(migrator)).slice(priorEvents)).toEqual([
+          {
+            type: 'attendance_policy.configured',
+            payload: {
+              ladderId,
+              ensembleId: POLICY_ENSEMBLE,
+              stepCount: CANTORI.steps.length,
+            },
+          },
+        ]);
+        expect((await audit()).slice(priorWrites)).toEqual([
+          { table_name: 'escalation_ladder', op },
+          ...CANTORI.steps.map(() => ({
+            table_name: 'escalation_step',
+            op: 'insert',
+          })),
+        ]);
+      },
+    );
+  }
 
   dbTest(
     'concurrent first configures run one after the other',

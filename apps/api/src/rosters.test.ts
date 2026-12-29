@@ -1,4 +1,4 @@
-import { Temporal, timeContext } from '@tactus/clock';
+import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import * as commands from '@tactus/commands';
 import {
   createGroupCommand,
@@ -6,6 +6,7 @@ import {
   grantRoleCommand,
   runCommand,
   setRosterStateCommand,
+  transitionProductionCommand,
   withReadTransaction,
 } from '@tactus/commands';
 import { effectiveRosterStatuses, effectiveSections } from '@tactus/db';
@@ -168,6 +169,36 @@ dbTest(
         .find((r) => r.orgPersonId === leave.orgPersonId)
         ?.cells.find((c) => c.eventId === leave.eventId)?.attendanceSource,
     ).toBe('leave');
+  },
+);
+
+dbTest(
+  'the grid flags unmarked absences only for rehearsals started strictly before production cancellation',
+  async ({ freshDb }) => {
+    const { a, context, pool, productionId, grid } = await setup(freshDb);
+    const { alum, pastRehearsal } = a.handles;
+    const past = a.rows.event.find((e) => e.id === pastRehearsal);
+    if (!past) throw new Error('Missing rehearsal');
+    const transition = (at: Temporal.Instant, to: 'cancelled' | 'confirmed') =>
+      runCommand(
+        pool,
+        { ...context, ...timeContext(new FixedClock(at), null) },
+        transitionProductionCommand,
+        { productionId, to, backward: to === 'confirmed' },
+      );
+    const cell = async () =>
+      (await grid()).rows
+        .find((r) => r.orgPersonId === alum)
+        ?.cells.find((c) => c.eventId === pastRehearsal);
+    await transition(past.startsAt, 'cancelled');
+    expect(await cell()).toMatchObject({
+      rosterCategory: 'on_roster',
+      attendanceValueId: null,
+      unmarked: false,
+    });
+    await transition(past.startsAt, 'confirmed');
+    await transition(past.startsAt.add({ microseconds: 1 }), 'cancelled');
+    expect(await cell()).toMatchObject({ unmarked: true });
   },
 );
 

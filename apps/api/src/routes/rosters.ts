@@ -2,7 +2,7 @@ import { z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { Temporal, TimeTravel } from '@tactus/clock';
 import { CommandNotFound } from '@tactus/commands';
 import {
-  countedEvent,
+  countsForAttendance,
   effectiveRosterStatuses,
   effectiveSections,
   policyPhaseSql,
@@ -143,7 +143,10 @@ export const AttendanceGrid = z
               override.category,
               eventType.tracksAttendance,
               event.status,
+              event.startsAt,
               event.endsAt,
+              production.state,
+              production.cancelledAt,
               attendance.attendanceValueDefId,
             ),
           }),
@@ -348,13 +351,23 @@ async function grid(
      from ${snapshot} statuses`);
   const atStart = effectiveRosterStatuses(productionScope);
   const personId = sql<string>`statuses.org_person_id`;
+  const counts = countsForAttendance(event, eventType, production);
+  const phase = policyPhaseSql(
+    sql`${event.startsAt}`,
+    sql`${event.endsAt}`,
+    at,
+  );
   const expectedRows = await db
     .select({
       personId,
       eventId: event.id,
-      countedPast: sql<boolean>`${countedEvent(sql`${event.status}`, sql`${eventType.tracksAttendance}`)} and ${policyPhaseSql(sql`${event.startsAt}`, sql`${event.endsAt}`, at)} = 'past'`,
+      countedPast: sql<boolean>`${counts} and ${phase} = 'past'`,
     })
     .from(event)
+    .innerJoin(
+      production,
+      and(eq(production.orgId, orgId), eq(production.id, event.productionId)),
+    )
     .innerJoin(
       eventType,
       and(eq(eventType.orgId, orgId), eq(eventType.id, event.eventTypeId)),
