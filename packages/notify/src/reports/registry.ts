@@ -39,6 +39,11 @@ export type ReportPermissionLookup = (
 export interface ReportKind<P> {
   kind: string;
   parameters: z.ZodType<P>;
+  /** Tenant references to verify on creation and every replacement of a schedule. */
+  parameterReferences?(params: P): {
+    ensembleId?: string | null;
+    eventTypeIds?: readonly string[] | null;
+  };
   urgency: Urgency;
   catalog: MergeFieldCatalog;
   template: SystemTemplateSource;
@@ -48,7 +53,7 @@ export interface ReportKind<P> {
     params: P,
   ): Promise<boolean>;
   plan(
-    ctx: PlanContext,
+    ctx: PlanContext & { locale: string; appUrl: string },
     tx: DbExecutor,
     params: P,
     firesAt: Temporal.Instant,

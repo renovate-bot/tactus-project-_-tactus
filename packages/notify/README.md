@@ -206,6 +206,8 @@ records a fixed code and completes the occurrence.
 
 1. Implement `ReportKind<P>` with a unique snake_case name, urgency and a
    strict Zod object with defaults. Parameters must be directory data.
+   Declare tenant IDs in `parameterReferences` so schedule creation and
+   replacement reject missing or foreign resources with 404.
 2. Share `canView` with the app view for the same org and subject. Include
    every relevant target and reject missing or unverifiable targets.
 3. Make `plan` return `send: false` when the send condition fails. Otherwise
@@ -217,3 +219,82 @@ records a fixed code and completes the occurrence.
 5. Add the kind in `apps/api/src/reports.ts` for both entrypoints. Test
    conditions, time travel, access revocation, delivery and sensitive-data
    canaries. The synthetic RSVP kind lives only in `@tactus/notify/testing`.
+
+### Pre-rehearsal dashboard (#64)
+
+`pre_rehearsal` replaces the same-day projected report. It picks the first
+non-cancelled, attendance-tracking production event that has not ended at the
+scheduled instant. The optional `eventTypeIds` array limits that search to
+those types. The default `null` allows all types, and an empty array allows
+none. The schedule sends only on the event's start date in its own time zone.
+
+The table counts expected singers by their effective section, in tree order,
+with unassigned singers last. A visible excused mark overrides any RSVP.
+Yes, Partial and Virtual count as Confirmed. Maybe, No and missing answers
+count as Maybe, Absent and Not marked. The email lists everyone except
+unexcused Yes respondents by name, with links to their pages in this org.
+It omits addresses, RSVP notes, attendance notes and leave reasons.
+
+For Cantori, set the org zone to `America/New_York`, choose all seven
+weekdays at `14:00` and put only the Rehearsal type ID in `eventTypeIds`.
+Use the debrief's attendance and section leader positions as recipients
+and the attendance position for Reply-To. Each recipient needs current
+`attendance:read` access to the event. A group-scoped section leader can
+read this whole-choir report. This does not expand editing or sensitive
+access. The live delivery gate still applies.
+
+### Next-production pipeline (#65)
+
+`pipeline` compares the current production with the next by non-cancelled
+performance order. A polling gig can be next. The header shows each
+production's first and last non-cancelled events. Both the header and
+relative audience references use the org's default ensemble unless the
+caller supplies `ensembleId`. Explicit references in a group still apply.
+
+Install the following saved audiences once. Each remains an ordinary
+expression group. Singing means the `on_roster` category, including Partial.
+Undecided means `candidate`. Acceptance refers to the current season.
+
+| Preset key | Who appears | Emphasis |
+| --- | --- | --- |
+| `next_undecided` | Undecided for the next production | Action |
+| `returners` | Sitting out now, singing next, no acceptance this season | Info |
+| `joining_auditionees` | Accepted, sitting out now, singing next | Info |
+| `uncommitted_auditionees` | Accepted, singing in neither production | Action |
+| `departures` | Singing now, neither singing nor undecided next | Info |
+
+An accepted auditionee can appear in both action sections. The view
+evaluates every configured group live at the requested instant. The email
+links names to member pages. Viewing and receiving require org-wide
+`rosters:read` and `auditions:read` at the wall clock.
+
+If any configured audience can no longer be evaluated on a send date,
+the worker records the occurrence as `failed` with `plan_error`. It sends
+no partial report. Correct the audience or remove its pipeline section
+before the next occurrence.
+
+The schedule checks one to four `sendOn` rules on each occurrence in the
+org zone. `midpoint` adds half the calendar days between the first event
+and performance to the first event date, rounding down.
+`days_before_performance` subtracts `days` (1–120) from the performance
+date. Matching multiple rules still sends once. There must be a next
+production. Set `nextInSameSeason` to true to skip the season's last
+production. It defaults to false.
+
+For Cantori, install all five presets and schedule `pipeline` every day
+(ISO weekdays 1–7) at 09:00 in `America/New_York`. Select the attendance
+and artistic-director positions. Use the default dates and require the
+same season with these parameters.
+
+```json
+{
+  "sendOn": [
+    { "kind": "midpoint" },
+    { "kind": "days_before_performance", "days": 14 }
+  ],
+  "nextInSameSeason": true,
+  "ensembleId": null
+}
+```
+
+The existing live delivery readiness check applies.

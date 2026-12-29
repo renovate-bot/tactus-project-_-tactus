@@ -1,3 +1,10 @@
+import {
+  runCommand,
+  installPipelinePresetsCommand,
+  withReadTransaction,
+} from '@tactus/commands';
+import { buildPipelineView } from '@tactus/notify';
+import { Temporal } from '@tactus/clock';
 import { setupReports } from './fixtures/reports.ts';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
 import { TEMPLATE_KINDS } from '@tactus/domain';
@@ -6,7 +13,13 @@ import { AppError } from '@tactus/observability';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { setupNotifications } from './fixtures/notifications.ts';
-import { asTenant, ORG_A, ORG_B } from '@tactus/test-db/fixtures';
+import {
+  asTenant,
+  ORG_A,
+  ORG_B,
+  seedAuditions,
+  seedLeave,
+} from '@tactus/test-db/fixtures';
 import { dbTest } from '@tactus/test-db';
 import { setupGate } from './fixtures/evaluation.ts';
 // Invariant 10 for the mail transports (#66): what a message carries reaches no log line and no
@@ -423,5 +436,136 @@ dbTest(
         planted,
       );
     }
+  },
+);
+
+dbTest(
+  'invariant 10: pre-rehearsal planning, inbox, evaluation capture and logs omit RSVP and attendance notes and leave reasons',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { client, jobs, read, captured, logs, provider } = fixture;
+    const reports = await setupReports(fixture);
+    await seedLeave(client);
+    const planted = [
+      canary('rsvp-note'),
+      canary('attendance-note'),
+      canary('leave-reason'),
+    ];
+    await asTenant(client, ORG_A, async () => {
+      await client.query('update rsvp set note=$1 where org_id=$2', [
+        planted[0],
+        ORG_A,
+      ]);
+      await client.query(
+        'update attendance set attendance_note=$1 where org_id=$2',
+        [planted[1], ORG_A],
+      );
+      await client.query('update leave set leave_reason=$1 where org_id=$2', [
+        planted[2],
+        ORG_A,
+      ]);
+    });
+    await reports.create('Expected attendance', {
+      kind: 'pre_rehearsal',
+      cadence: { weekdays: [1], time: '14:00' },
+    });
+    const now = Temporal.Instant.from('2026-11-16T19:01:00Z');
+    const [payload] = await reports.tick(now);
+    await reports.execute('notify.org_tick', payload, now);
+    for (const job of await jobs())
+      await reports.execute(job.task_identifier, job.payload, now);
+    const runs = await reports.readRuns();
+    expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+    const all = await captured(ORG_A);
+    expect(all).toHaveLength(1);
+    expect(JSON.stringify(all)).toContain('Lin Linked');
+    expect(JSON.stringify(all)).toContain('Excused');
+    expect(provider.sent).toHaveLength(0);
+    expectNoCanaries(
+      [runs, await read(), all, reports.capture.text(), logs.text()],
+      planted,
+    );
+  },
+);
+
+dbTest(
+  'invariant 10: pipeline JSON, inbox, captured report and logs omit sensitive fields',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { client, pool, ctx, logs, jobs, read, captured, provider } = fixture;
+    const reports = await setupReports(fixture);
+    await seedLeave(client);
+    await seedAuditions(client);
+    const planted = {
+      audition: canary('audition'),
+      attendance: canary('attendance'),
+      rsvp: canary('rsvp'),
+      leave: canary('leave'),
+      person: canary('person'),
+      event: canary('event'),
+      production: canary('production'),
+    };
+    await asTenant(client, ORG_A, async () => {
+      const db = drizzle({ client });
+      const {
+        audition,
+        attendance,
+        rsvp,
+        leave,
+        orgPerson,
+        event,
+        production,
+      } = schema;
+      await db
+        .update(audition)
+        .set({ auditionNotes: planted.audition })
+        .where(eq(audition.orgId, ORG_A));
+      await db
+        .update(attendance)
+        .set({ attendanceNote: planted.attendance })
+        .where(eq(attendance.orgId, ORG_A));
+      await db
+        .update(rsvp)
+        .set({ note: planted.rsvp })
+        .where(eq(rsvp.orgId, ORG_A));
+      await db
+        .update(leave)
+        .set({ leaveReason: planted.leave })
+        .where(eq(leave.orgId, ORG_A));
+      for (const [table, note] of [
+        [orgPerson, planted.person],
+        [event, planted.event],
+        [production, planted.production],
+      ] as const) {
+        await db
+          .update(table)
+          .set({ custom: { note } })
+          .where(eq(table.orgId, ORG_A));
+      }
+    });
+    await runCommand(pool, ctx, installPipelinePresetsCommand, {});
+    const view = await withReadTransaction(pool, ctx, (tx) =>
+      buildPipelineView(tx, ctx),
+    );
+    expect(view.sections).toHaveLength(5);
+    await reports.create('Synthetic pipeline', {
+      kind: 'pipeline',
+      cadence: { weekdays: [5], time: '09:00' },
+    });
+    const now = Temporal.Instant.from('2026-11-20T14:01:00Z');
+    const [payload] = await reports.tick(now);
+    await reports.execute('notify.org_tick', payload, now);
+    for (const job of await jobs())
+      await reports.execute(job.task_identifier, job.payload, now);
+    const runs = await reports.readRuns();
+    expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+    const all = await captured(ORG_A);
+    expect(all).toHaveLength(1);
+    expect(JSON.stringify(all)).toContain('Tenor Synthetic');
+    expect(provider.sent).toHaveLength(0);
+    expectNoCanaries(
+      [view, runs, await read(), all, reports.capture.text(), logs.text()],
+      Object.values(planted),
+    );
   },
 );

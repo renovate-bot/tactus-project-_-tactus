@@ -59,7 +59,9 @@ import { registerOrgs } from './routes/orgs.ts';
 import { registerRosters } from './routes/rosters.ts';
 import { registerSchedule } from './routes/schedule.ts';
 import { registerPeople } from './routes/people.ts';
+import { registerPipeline } from './routes/pipeline.ts';
 import { registerReports } from './routes/reports.ts';
+import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
 import { productReports } from './reports.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
 import { orgContext } from './org.ts';
@@ -196,6 +198,8 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerRosters(app);
   registerEvaluation(app);
   registerReports(app, deps.reports ?? productReports());
+  registerPreRehearsal(app);
+  registerPipeline(app);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
   registerDocs(app, () => openApiDocument(app));

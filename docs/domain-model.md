@@ -401,7 +401,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **RSVP production targets:** E contains the production's non-cancelled events whose effective event/production/type invitation mode is not `calendar_only`. With `upcoming`, require `starts_at > evalAt`, strictly. `rsvp(all)` requires nonempty E and a matching answer on every event; `rsvp(any)` requires one. `notResponded(all)` requires nonempty E and no visible answer on any event; `notResponded(any)` requires at least one unanswered event. An empty E or null production matches no one in all four cases.
 - **Attendance:** match visible marks by category or value definition. Leave-sourced marks count normally; leave reasons are never read.
 - **Audition stage:** match any of a person's auditions in the category, optionally in a resolved season. An omitted season ignores seasons; an explicit null relative result matches no one. Notes are never read.
-- **Pipeline presets:** the five test-only definitions in `packages/audience/src/fixtures/pipeline.ts` prove that undecided, returner, joining-auditionee, uncommitted-auditionee, and departure audiences parse, validate, and evaluate. #65 owns their domain constants and installation.
+- **Pipeline presets.** The audience tests parse, validate and evaluate the five shared definitions in `packages/domain/src/reports/pipeline.ts`. The pipeline commands install them as saved audiences (§10).
 
 **History operands (2026-12, #119):**
 - **`AttendanceScore`** counts events of productions that pass `countsForAttendance()`, including the production cancellation cutoff (§4). An event must have started by the evaluation instant and either belong to the selected production or start in the selected range `[from, to)`. An empty scope counts no events. Standalone events remain excluded.
@@ -536,6 +536,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 ## 10. Import, evaluation, and reports (ADR-024)
 
+**Built (2026-12-29, #65).** Each `pipeline_section` orders one manual or expression group in the next-production pipeline and marks it for action or information. The optional preset key identifies one of five ordinary saved audiences covering undecided singers, returners, joining and uncommitted auditionees, and departures. Membership is evaluated live at the requested instant. Deleting the group removes its section.
+
 **Built (2026-12-29, #139).** Each ReportSchedule names a registered kind, its parameters, a set of ISO weekdays and a local time in the org zone, one to ten audience or position recipients, an optional Reply-To position, and an active flag. Kind code decides whether to send. One `report_run` per scheduled instant records the result, recipient count, access exclusions and any fixed failure code. Changes invalidate pending plans. Deletion removes runs while retained notifications keep their origin ID.
 
 | Entity | Key fields |
@@ -550,6 +552,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **CapturedMail** | `org_id`, `id`, `origin` (report / reminder / list / notification), `origin_id`, `reason` (not_allowlisted / replay), `as_of` (replays only), `intended_recipients`, `from_header`, `reply_to`, `subject`, `text_body`, `html_body`, `headers`, `idempotency_key`, `captured_at` |
 | **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
 | **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
+
+**Pre-rehearsal dashboard (#64).** The `pre_rehearsal` ReportSchedule kind uses the next or in-progress attendance-tracking production event of an allowed type. It sends on the event’s local start date. Among expected singers, an excused mark takes precedence over intent. Yes, Partial and Virtual are confirmed. Other columns count Maybe, Absent and Not marked. Event attendance readers, including group-scoped section leaders, see all sections without notes or leave reasons.
 
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 

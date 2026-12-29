@@ -1,7 +1,11 @@
 import { evaluateAudience } from '@tactus/audience';
 import { Temporal } from '@tactus/clock';
 import { activeAt, getOrg, schema, type DbExecutor } from '@tactus/db';
-import { NotificationInbox, type ReportErrorKind } from '@tactus/domain';
+import {
+  AppOrigin,
+  NotificationInbox,
+  type ReportErrorKind,
+} from '@tactus/domain';
 import { AppError } from '@tactus/observability';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
@@ -94,7 +98,16 @@ export async function planReportRun(
   if (!kind) throw new ReportPlanError('unknown_kind');
   const params = kind.parameters.safeParse(schedule.parameters);
   if (!params.success) throw new ReportPlanError('invalid_parameters');
-  const result = await kind.plan(ctx, tx, params.data, firesAt);
+  const appUrl =
+    AppOrigin.parse(deps.config.appOrigin) +
+    '/o/' +
+    encodeURIComponent(org.slug);
+  const result = await kind.plan(
+    { ...ctx, locale: org.locale, appUrl },
+    tx,
+    params.data,
+    firesAt,
+  );
   if (!result.send) return [];
   const ids = new Set<string>();
   const { orgPerson: p, positionHolder: h } = schema;

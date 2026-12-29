@@ -14,6 +14,10 @@ export const REQUEST_BUILDERS: Readonly<
     query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
   }),
   listPeople: () => ({ query: { limit: '5' } }),
+  installPipelinePresets: () => ({ body: {} }),
+  setPipelineSections: (ids) => ({
+    body: { sections: [{ groupId: ids('personGroup'), emphasis: 'action' }] },
+  }),
   createReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Second'),
   }),

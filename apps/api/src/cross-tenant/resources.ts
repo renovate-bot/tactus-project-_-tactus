@@ -4,6 +4,7 @@ export const PARAM_RESOURCES = {
   productionId: 'production',
   eventId: 'event',
   orgPersonId: 'orgPerson',
+  ensembleId: 'ensemble',
   scheduleId: 'reportSchedule',
   mailAllowlistEntryId: 'mailAllowlistEntry',
   capturedMailId: 'capturedMail',

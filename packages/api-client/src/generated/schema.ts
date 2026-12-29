@@ -486,6 +486,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reports/pre-rehearsal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read expected attendance by section for a selected or upcoming event */
+    get: operations['getPreRehearsalDashboard'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the next-production pipeline */
+    get: operations['getPipelineView'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline/presets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Append missing pipeline presets */
+    post: operations['installPipelinePresets'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline/sections': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace the ordered pipeline sections */
+    put: operations['setPipelineSections'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1085,6 +1153,140 @@ export interface components {
       errorKind: 'plan_error' | 'invalid_parameters' | 'unknown_kind' | null;
       /** @description Warning when positive. Recipients excluded at planning or delivery because access could not be verified. */
       excludedCount: number;
+    };
+    PreRehearsalDashboard: {
+      /** Format: date-time */
+      asOf: string;
+      event: {
+        /** Format: uuid */
+        id: string;
+        title: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        timeZone: string;
+        /** Format: uuid */
+        productionId: string;
+        productionName: string;
+      };
+      sections: {
+        /** Format: uuid */
+        sectionId: string | null;
+        name: string;
+        abbreviation: string | null;
+        color: string | null;
+      }[];
+      rows: {
+        /** Format: uuid */
+        sectionId: string | null;
+        counts: {
+          confirmed: number;
+          maybe: number;
+          absent: number;
+          excused: number;
+          not_marked: number;
+        };
+      }[];
+      totals: {
+        confirmed: number;
+        maybe: number;
+        absent: number;
+        excused: number;
+        not_marked: number;
+      };
+      lists: {
+        absent: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        partial: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        virtual: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        maybe: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        excused: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        notMarked: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      };
+    };
+    PipelineView: {
+      /** Format: date-time */
+      asOf: string;
+      current: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        firstEventStartsAt: string | null;
+        /** Format: date-time */
+        performanceStartsAt: string | null;
+        /** Format: uuid */
+        seasonId: string;
+      } | null;
+      next: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        firstEventStartsAt: string | null;
+        /** Format: date-time */
+        performanceStartsAt: string | null;
+        /** Format: uuid */
+        seasonId: string;
+      } | null;
+      sections: {
+        /** Format: uuid */
+        groupId: string;
+        name: string;
+        /** @enum {string} */
+        emphasis: 'action' | 'info';
+        /** @enum {string|null} */
+        presetKey:
+          | 'next_undecided'
+          | 'returners'
+          | 'joining_auditionees'
+          | 'uncommitted_auditionees'
+          | 'departures'
+          | null;
+        members: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      }[];
     };
   };
   responses: never;
@@ -2694,6 +2896,205 @@ export interface operations {
             /** Format: uuid */
             nextCursor: string | null;
           };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPreRehearsalDashboard: {
+    parameters: {
+      query?: {
+        eventId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Expected attendance and response lists. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PreRehearsalDashboard'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPipelineView: {
+    parameters: {
+      query?: {
+        ensembleId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  installPipelinePresets: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          keys?: (
+            | 'next_undecided'
+            | 'returners'
+            | 'joining_auditionees'
+            | 'uncommitted_auditionees'
+            | 'departures'
+          )[];
+        };
+      };
+    };
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  setPipelineSections: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          sections: {
+            /** Format: uuid */
+            groupId: string;
+            /** @enum {string} */
+            emphasis: 'action' | 'info';
+          }[];
+        };
+      };
+    };
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
         };
       };
       /** @description Client error */

@@ -1803,6 +1803,419 @@
           "errorKind",
           "excludedCount"
         ]
+      },
+      "PreRehearsalDashboard": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "startsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "productionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "productionName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "startsAt",
+              "endsAt",
+              "timeZone",
+              "productionId",
+              "productionName"
+            ]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": ["string", "null"]
+                },
+                "color": {
+                  "type": ["string", "null"],
+                  "pattern": "^#[0-9a-f]{6}$"
+                }
+              },
+              "required": ["sectionId", "name", "abbreviation", "color"]
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "confirmed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maybe": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "absent": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "excused": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "not_marked": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "confirmed",
+                    "maybe",
+                    "absent",
+                    "excused",
+                    "not_marked"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["sectionId", "counts"]
+            }
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "confirmed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maybe": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "absent": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "excused": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "not_marked": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "confirmed",
+              "maybe",
+              "absent",
+              "excused",
+              "not_marked"
+            ],
+            "additionalProperties": false
+          },
+          "lists": {
+            "type": "object",
+            "properties": {
+              "absent": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "partial": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "virtual": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "maybe": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "excused": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "notMarked": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              }
+            },
+            "required": [
+              "absent",
+              "partial",
+              "virtual",
+              "maybe",
+              "excused",
+              "notMarked"
+            ]
+          }
+        },
+        "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
+      },
+      "PipelineView": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "firstEventStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "performanceStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "seasonId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "firstEventStartsAt",
+              "performanceStartsAt",
+              "seasonId"
+            ]
+          },
+          "next": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "firstEventStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "performanceStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "seasonId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "firstEventStartsAt",
+              "performanceStartsAt",
+              "seasonId"
+            ]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "groupId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "emphasis": {
+                  "type": "string",
+                  "enum": ["action", "info"]
+                },
+                "presetKey": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "next_undecided",
+                    "returners",
+                    "joining_auditionees",
+                    "uncommitted_auditionees",
+                    "departures",
+                    null
+                  ]
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "orgPersonId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "displayName": {
+                        "type": "string"
+                      },
+                      "sectionId": {
+                        "type": ["string", "null"],
+                        "format": "uuid"
+                      }
+                    },
+                    "required": ["orgPersonId", "displayName", "sectionId"]
+                  }
+                }
+              },
+              "required": [
+                "groupId",
+                "name",
+                "emphasis",
+                "presetKey",
+                "members"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "current", "next", "sections"]
       }
     }
   },
@@ -4199,6 +4612,299 @@
                     }
                   },
                   "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pre-rehearsal": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "getPreRehearsalDashboard",
+        "summary": "Read expected attendance by section for a selected or upcoming event",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "eventId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Expected attendance and response lists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreRehearsalDashboard"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "getPipelineView",
+        "summary": "Read the next-production pipeline",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "ensembleId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline/presets": {
+      "post": {
+        "tags": ["reports"],
+        "operationId": "installPipelinePresets",
+        "summary": "Append missing pipeline presets",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "next_undecided",
+                        "returners",
+                        "joining_auditionees",
+                        "uncommitted_auditionees",
+                        "departures"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline/sections": {
+      "put": {
+        "tags": ["reports"],
+        "operationId": "setPipelineSections",
+        "summary": "Replace the ordered pipeline sections",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "emphasis": {
+                          "type": "string",
+                          "enum": ["action", "info"]
+                        }
+                      },
+                      "required": ["groupId", "emphasis"],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 20
+                  }
+                },
+                "required": ["sections"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
                 }
               }
             }
