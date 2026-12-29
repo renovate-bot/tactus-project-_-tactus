@@ -84,6 +84,35 @@ test('rejects invalid syntax, oversize input, and undeclared reads even through 
     expect(issues(body)[0]?.code, body).toBe('dynamic_access');
 });
 
+test('recurring templates require the unanswered list only when it is read, including via aliases and property filters', () => {
+  function required(body: string, subject = 'Subject') {
+    const t = compileTemplate({ subject, body }, CATALOGS.recurring);
+    if ('issues' in t) throw new Error('Expected valid recurring template');
+    return t.requiredLists;
+  }
+  const lists = new Set(['recipient.unanswered_events']);
+  expect(required('Body', '{{ recipient.unanswered_events | size }}')).toEqual(
+    lists,
+  );
+  expect(
+    required(
+      '{% assign who = recipient %}{{ who.unanswered_events[0].title }}',
+    ),
+  ).toEqual(lists);
+  for (const filter of ['map', 'sort', 'where']) {
+    expect(
+      required(
+        `{{ recipient | sort | ${filter}: 'unanswered_events' | size }}`,
+      ),
+    ).toEqual(lists);
+  }
+  expect(
+    required(
+      '{% for recipient in context_production.events %}{{ recipient.title }}{% endfor %}',
+    ),
+  ).toEqual(new Set());
+});
+
 test('invariant 21: only declared primitives survive projection, even in lists or an alias', async () => {
   const privateValue = canary('secret');
   const data = {
@@ -162,6 +191,38 @@ test('plain subject is flattened, trimmed and capped, and system HTML always esc
     (await renderTemplate(compile('', first), person('x'.repeat(220)), opts))
       .subject,
   ).toHaveLength(200);
+});
+
+test.each(['\\u0000', '\\ud800', '\\udfff'])(
+  'rejects a Liquid literal that renders %s in any output part',
+  async (escape) => {
+    const invalid = '{{ "' + escape + '" }}';
+    for (const [template, part] of [
+      [compile('Body', invalid), 'subject'],
+      [compile(invalid), 'body'],
+      [
+        compileSystemTemplate(
+          { subject: 'Subject', text: 'Body', html: invalid },
+          catalog,
+        ),
+        'body',
+      ],
+    ] as const) {
+      await expect(renderTemplate(template, {}, opts)).rejects.toMatchObject({
+        message: 'Template rendering failed',
+        issue: { code: 'syntax', part, line: 1, column: 1 },
+      });
+    }
+  },
+);
+
+test('preserves a valid surrogate pair rendered by Liquid', async () => {
+  const literal = '{{ "\\ud834\\udd1e" }}';
+  expect(await renderTemplate(compile(literal, literal), {}, opts)).toEqual({
+    subject: '𝄞',
+    text: '𝄞',
+    html: '<p>𝄞</p>\n',
+  });
 });
 
 test('nested loops are bounded', async () => {

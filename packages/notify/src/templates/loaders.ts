@@ -1,6 +1,8 @@
 import type { Temporal, TimeContext } from '@tactus/clock';
 import {
   getOrg,
+  effectiveInvitationMode,
+  effectiveRosterStatuses,
   productionAnchors,
   productionFirstEvents,
   schema,
@@ -8,7 +10,7 @@ import {
   type DbExecutor,
 } from '@tactus/db';
 import { AppOrigin, displayName, type TemplateKind } from '@tactus/domain';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   renderTemplate,
   type CompiledTemplate,
@@ -20,9 +22,12 @@ interface LoadArgs {
   orgPersonIds: string[];
   subject?: { type: 'event' | 'production'; id: string };
   contextProduction?: string | null;
+  contextEventTypeIds?: string[] | null;
+  loadUnanswered?: boolean;
 }
 
-const { event, production, season, rsvp, orgPerson } = schema;
+const { event, eventType, production, season, rsvp, attendance, orgPerson } =
+  schema;
 
 function summary(row: {
   title: string;
@@ -77,6 +82,8 @@ async function productionData(
   orgId: string,
   id: string,
   base: string,
+  orgPersonIds: string[],
+  timeTravel: TimeContext['timeTravel'],
 ) {
   const tenant = sql`${orgId}::uuid`;
   const [row] = await tx
@@ -116,17 +123,133 @@ async function productionData(
     .orderBy(event.startsAt, event.id);
   const first = events.find((e) => e.id === row.first);
   const anchor = events.find((e) => e.id === row.anchor);
-  return {
+  // Leave marks shorten only the recipient's list. The first event and
+  // performance describe the production, even when that person is away.
+  const marks = await tx
+    .select({ personId: attendance.orgPersonId, eventId: attendance.eventId })
+    .from(attendance)
+    .where(
+      and(
+        eq(attendance.orgId, orgId),
+        eq(attendance.source, 'leave'),
+        inArray(attendance.orgPersonId, orgPersonIds),
+        inArray(
+          attendance.eventId,
+          events.map((e) => e.id),
+        ),
+        timeTravelFilter(attendance, timeTravel),
+      ),
+    );
+  const leave = new Map<string, Set<string>>();
+  for (const { personId, eventId } of marks) {
+    const ids = leave.get(personId) ?? new Set<string>();
+    ids.add(eventId);
+    leave.set(personId, ids);
+  }
+  const item = (e: (typeof events)[number]) => ({
+    ...summary(e),
+    url: base + '/events/' + e.id,
+  });
+  const common = {
     name: row.name,
     season: { name: row.seasonName },
     url: base + '/productions/' + row.id,
     ...(first && { first_event: summary(first) }),
     ...(anchor && { performance: summary(anchor) }),
-    events: events.map((e) => ({
-      ...summary(e),
-      url: base + '/events/' + e.id,
-    })),
+    events: events.map(item),
   };
+  return (personId: string) => {
+    const omitted = leave.get(personId);
+    if (!omitted) return common;
+    return {
+      ...common,
+      events: events.filter((e) => !omitted.has(e.id)).map(item),
+    };
+  };
+}
+
+async function unansweredEvents(
+  tx: DbExecutor,
+  orgId: string,
+  now: Temporal.Instant,
+  timeTravel: TimeContext['timeTravel'],
+  base: string,
+  { contextProduction, contextEventTypeIds, orgPersonIds }: LoadArgs,
+) {
+  const lists = new Map<
+    string,
+    (ReturnType<typeof summary> & { url: string })[]
+  >();
+  if (!contextProduction) return lists;
+  const statuses = effectiveRosterStatuses({
+    orgId: sql`${orgId}::uuid`,
+    productionId: contextProduction,
+  });
+  const personId = sql<string>`roster.org_person_id`;
+  const rows = await tx
+    .select({
+      personId,
+      id: event.id,
+      title: event.title,
+      startsAt: event.startsAt,
+      timeZone: event.timeZone,
+    })
+    .from(event)
+    .innerJoin(
+      production,
+      and(eq(production.orgId, orgId), eq(production.id, event.productionId)),
+    )
+    .innerJoin(
+      eventType,
+      and(eq(eventType.orgId, orgId), eq(eventType.id, event.eventTypeId)),
+    )
+    .innerJoin(
+      sql`${statuses} roster`,
+      sql`roster.event_id = ${event.id} and roster.category = 'on_roster'`,
+    )
+    .leftJoin(
+      rsvp,
+      and(
+        eq(rsvp.orgId, orgId),
+        eq(rsvp.eventId, event.id),
+        eq(rsvp.orgPersonId, personId),
+        timeTravelFilter(rsvp, timeTravel),
+      ),
+    )
+    .leftJoin(
+      attendance,
+      and(
+        eq(attendance.orgId, orgId),
+        eq(attendance.eventId, event.id),
+        eq(attendance.orgPersonId, personId),
+        timeTravelFilter(attendance, timeTravel),
+      ),
+    )
+    .where(
+      and(
+        eq(event.orgId, orgId),
+        eq(event.productionId, contextProduction),
+        ne(event.status, 'cancelled'),
+        ne(
+          effectiveInvitationMode(event, production, eventType),
+          'calendar_only',
+        ),
+        gt(event.startsAt, now),
+        contextEventTypeIds
+          ? inArray(event.eventTypeId, contextEventTypeIds)
+          : undefined,
+        inArray(personId, orgPersonIds),
+        isNull(rsvp.id),
+        isNull(attendance.id),
+      ),
+    )
+    .orderBy(event.startsAt, event.id);
+  for (const row of rows) {
+    const list = lists.get(row.personId) ?? [];
+    list.push({ ...summary(row), url: base + '/events/' + row.id });
+    lists.set(row.personId, list);
+  }
+  return lists;
 }
 
 /** Share subject data within this batch only. Caller supplies the tenant-bound read transaction. */
@@ -146,12 +269,14 @@ export async function loadMergeData(
   );
   if (!origin.success) throw new Error('Invalid app origin');
   const base = origin.data + '/o/' + encodeURIComponent(org.slug);
+  const now = ctx.clock.now();
   const common: Record<string, unknown> = {
     org: { name: org.name },
     app: { url: base },
-    now: ctx.clock.now().toString(),
+    now: now.toString(),
   };
   let eventId: string | undefined;
+  let productionFor: Awaited<ReturnType<typeof productionData>>;
   if (kind === 'event_relative') {
     if (subject?.type !== 'event') return result;
     eventId = subject.id;
@@ -166,9 +291,15 @@ export async function loadMergeData(
           ? subject.id
           : undefined;
     if (!id) return result;
-    const data = await productionData(tx, orgId, id, base);
-    if (!data) return result;
-    common[kind === 'recurring' ? 'context_production' : 'production'] = data;
+    productionFor = await productionData(
+      tx,
+      orgId,
+      id,
+      base,
+      orgPersonIds,
+      ctx.timeTravel,
+    );
+    if (!productionFor) return result;
   }
   const people = await tx
     .select({
@@ -196,12 +327,23 @@ export async function loadMergeData(
       );
     for (const row of rows) answers.set(row.id, row.value);
   }
+  const unanswered =
+    kind === 'recurring' && args.loadUnanswered !== false
+      ? await unansweredEvents(tx, orgId, now, ctx.timeTravel, base, args)
+      : null;
   for (const person of people)
     result.set(person.id, {
       ...common,
+      ...(productionFor && {
+        [kind === 'recurring' ? 'context_production' : 'production']:
+          productionFor(person.id),
+      }),
       recipient: {
         first_name: person.preferredName?.trim() || person.givenName.trim(),
         display_name: displayName(person),
+        ...(unanswered && {
+          unanswered_events: unanswered.get(person.id) ?? [],
+        }),
         ...(eventId && { rsvp: answers.get(person.id) ?? '' }),
       },
     });

@@ -150,6 +150,8 @@ export const nightly = defineCron({
 
 [`rate_limit.consume`](src/rate-limit/index.ts) is anonymous platform bookkeeping. It accepts a pseudonymous key, a positive integer capacity and hourly refill, and a positive integer cost up to capacity. One upsert refills the bucket and charges an affordable request. The wall-clock refill anchor advances in whole microsecond steps that produce exact four-decimal token amounts. The stored balance at that anchor can be negative when a charge spends credit earned since then. The effective balance includes all elapsed time up to the request. A denial leaves the anchor untouched. Each charge commits separately from authentication with the same request ID. It writes a global audit row and touches no tenant.
 
+The decision reports `retryAfterSeconds` for a refusal and zero for an allowed charge. `nextChargeSeconds` gives the wait for another request of the same cost, including after a successful charge. Test sends need that wait when the separate rolling limit refuses a send.
+
 ## Evaluation mail
 
 `mail_allowlist.add_entry` and `mail_allowlist.remove_entry` use the org administration policy (`admin:write`) and refuse system actors. Adding an existing normalized address returns its original entry. The add command serializes the 50-entry cap check per org. The `mail_allowlist_entry.added` and `mail_allowlist_entry.removed` events carry only `entryId`. Captures belong to the sending command's transaction and event.
@@ -393,6 +395,16 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 ## Notifications
 
+With org-wide `comms:write`, `reminder_preset.install` creates a template and a
+rule in one transaction. It emits their usual creation events followed by
+`reminder_preset.installed` with the preset key and both IDs. A collision on
+either name rejects the whole install with `name_taken`.
+
+The `reminder_rule.create`, `.update` and `.delete` commands require org-wide `comms:write`.
+Templates still in use cannot be deleted, even if a rule is inactive. Only
+`job.notify.org_tick` can run `reminder_rule.run`, `.record_failure` and `.skip`.
+See [reminder rules](../notify/README.md#reminder-rules).
+
 `report_schedule.create`, `.update` and `.delete` require admin write access. Pass the registry in `runCommand` options for validation. The `notify.tick` cron alone may run `notify.fan_out_ticks`. Its per-org jobs may run `report_schedule.run`, `.record_failure` and `.skip`. Skips advance the missed-occurrence watermark once per outage. See [report schedules](../notify/README.md#report-schedules).
 
 `message_template.create`, `message_template.update` and `message_template.delete`
@@ -400,6 +412,21 @@ require org-wide `comms:write`. Create and update compile the full source agains
 the current catalog and reject `invalid_template` with issue locations or
 `name_taken` on collisions. Updates preserve kind. The events carry only the
 template ID and, on creation, kind.
+
+Create and update also return the template in the writing transaction.
+`message_template.test_send` requires the same permission. The API injects
+`templateTestMail` into `runCommand` separately from the preview request.
+The command resolves the session actor's own org address, sends through
+`OrgMailer` and emits `message_template.test_sent` with just the outcome
+and template ID (null for drafts). The previewed member supplies merge
+fields only.
+
+Before rendering, the command takes a transaction-scoped advisory lock
+for the org and author. A separate query then sees the last sender's
+committed event. Ten `message_template.test_sent` events newer than one
+hour ago block another send or capture. The command returns the seconds
+until a slot opens without sending mail or emitting an event. The API
+also charges a token for each attempt.
 
 A source calls `commitPlannedEmails()` in its authorized command to write
 `notifications.committed` and enqueue `notify.deliver_email`. Only the system

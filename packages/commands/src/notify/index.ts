@@ -1,3 +1,18 @@
+import { installReminderPresetCommand } from './reminder-preset.ts';
+export * from './reminder-preset.ts';
+import {
+  createReminderRuleCommand,
+  updateReminderRuleCommand,
+  deleteReminderRuleCommand,
+} from './reminder-rule.ts';
+import {
+  runReminderRuleCommand,
+  recordReminderFailureCommand,
+  skipReminderOccurrencesCommand,
+} from './reminder-run.ts';
+export * from './reminder-rule.ts';
+export * from './reminder-run.ts';
+export * from './reminder-finder.ts';
 import {
   createReportScheduleCommand,
   updateReportScheduleCommand,
@@ -21,10 +36,19 @@ import {
   sendNotificationDeliveryCommand,
   failNotificationDeliveryCommand,
 } from './delivery.ts';
+import { testSendMessageTemplateCommand } from './template-preview.ts';
+export * from './template-preview.ts';
 export * from './message-template.ts';
 export * from './delivery.ts';
 
 export const notifyCommands = [
+  installReminderPresetCommand,
+  createReminderRuleCommand,
+  updateReminderRuleCommand,
+  deleteReminderRuleCommand,
+  runReminderRuleCommand,
+  recordReminderFailureCommand,
+  skipReminderOccurrencesCommand,
   createReportScheduleCommand,
   updateReportScheduleCommand,
   deleteReportScheduleCommand,
@@ -32,6 +56,7 @@ export const notifyCommands = [
   recordReportFailureCommand,
   skipReportOccurrencesCommand,
   fanOutTicksCommand,
+  testSendMessageTemplateCommand,
   sendNotificationDeliveryCommand,
   failNotificationDeliveryCommand,
   createMessageTemplateCommand,

@@ -385,6 +385,21 @@ describe('the product event union', () => {
         status: 'withdrawn',
         marksRemoved: 2,
       },
+      'reminder_preset.installed': {
+        preset: 'welcome_new',
+        ruleId: ID,
+        templateId: ID,
+      },
+      'reminder_rule.created': { ruleId: ID },
+      'reminder_rule.changed': { ruleId: ID },
+      'reminder_rule.deleted': { ruleId: ID },
+      'reminder_rule.skipped': { ruleId: ID, skipped: 1 },
+      'reminder_run.completed': {
+        ruleId: ID,
+        runId: ID,
+        outcome: 'sent',
+        recipientCount: 1,
+      },
       'notifications.committed': {
         origin: 'report',
         originId: ID,
@@ -407,6 +422,7 @@ describe('the product event union', () => {
       'message_template.created': { templateId: ID, kind: 'recurring' },
       'message_template.changed': { templateId: ID },
       'message_template.deleted': { templateId: ID },
+      'message_template.test_sent': { templateId: null, outcome: 'captured' },
       'group.expression_changed': { groupId: ID, kind: 'expression' },
       'audience.membership_changed': {
         groupId: ID,

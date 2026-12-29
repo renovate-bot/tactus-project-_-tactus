@@ -1,3 +1,8 @@
+import type {
+  TemplateIssue,
+  TemplateIssueCode,
+  RenderedPreview,
+} from '@tactus/domain';
 import { Temporal } from '@tactus/clock';
 import { AppError } from '@tactus/observability';
 import { IntlMessageFormat } from 'intl-messageformat';
@@ -18,12 +23,7 @@ import {
 import MarkdownIt, { type StateBlock, type StateInline } from 'markdown-it';
 import en from '../messages/en.json' with { type: 'json' };
 import { project, type MergeFieldCatalog } from './catalogs/define.ts';
-import {
-  parsePart,
-  PARSE_LIMIT,
-  type TemplateIssue,
-  type TemplateIssueCode,
-} from './validate.ts';
+import { parsePart, PARSE_LIMIT } from './validate.ts';
 
 export type { TemplateIssue, TemplateIssueCode };
 export type TemplateMode = 'markdown' | 'system';
@@ -36,11 +36,7 @@ export interface SystemTemplateSource {
   text: string;
   html: string;
 }
-export interface RenderedMessage {
-  subject: string;
-  text: string;
-  html: string;
-}
+export type RenderedMessage = RenderedPreview;
 
 interface Options {
   locale: string;
@@ -52,9 +48,15 @@ interface RenderOptions extends Options {
 
 export class TemplateRenderError extends AppError<'Template rendering failed'> {
   readonly code: TemplateIssueCode;
-  constructor(code: TemplateIssueCode) {
+  readonly issue: TemplateIssue;
+  constructor(
+    code: TemplateIssueCode,
+    part: TemplateIssue['part'] = 'body',
+    [line = 1, column = 1]: number[] = [],
+  ) {
     super('Template rendering failed', { details: { code } });
     this.code = code;
+    this.issue = { code, part, line, column };
   }
 }
 
@@ -523,6 +525,7 @@ const system = engine('system');
 const compiled = Symbol('compiled');
 export interface CompiledTemplate {
   readonly mode: TemplateMode;
+  readonly requiredLists?: ReadonlySet<string>;
   readonly catalog: MergeFieldCatalog;
   readonly [compiled]: {
     subject: Template[];
@@ -536,17 +539,31 @@ export function compileTemplate(
   catalog: MergeFieldCatalog,
 ): CompiledTemplate | { issues: TemplateIssue[] } {
   const issues: TemplateIssue[] = [];
+  const requiredLists = new Set<string>();
   const subject = parsePart(
     markdown,
     source.subject,
     catalog,
     'subject',
     issues,
+    requiredLists,
   );
-  const text = parsePart(markdown, source.body, catalog, 'body', issues);
+  const text = parsePart(
+    markdown,
+    source.body,
+    catalog,
+    'body',
+    issues,
+    requiredLists,
+  );
   return issues.length
     ? { issues }
-    : { mode: 'markdown', catalog, [compiled]: { subject, text } };
+    : {
+        mode: 'markdown',
+        catalog,
+        requiredLists,
+        [compiled]: { subject, text },
+      };
 }
 
 export function compileSystemTemplate(
@@ -559,6 +576,14 @@ export function compileSystemTemplate(
   const html = parsePart(system, source.html, catalog, 'body', issues);
   if (issues[0]) throw new TemplateRenderError(issues[0].code);
   return { mode: 'system', catalog, [compiled]: { subject, text, html } };
+}
+
+// Liquid escapes can produce text PostgreSQL cannot store. Reject it during
+// rendering so a bad template fails in planning, before the notification commit.
+function checkedOutput(output: string): string {
+  if (output.includes('\u0000') || !output.isWellFormed())
+    throw new TemplateRenderError('syntax');
+  return output;
 }
 
 function renderMarkdown(context: Context, text: string) {
@@ -604,7 +629,7 @@ function renderMarkdown(context: Context, text: string) {
   md.core.ruler.push('before_html', () => {
     context.renderLimit.check();
   });
-  return charge(context, md.render(text));
+  return charge(context, checkedOutput(md.render(text)));
 }
 
 export async function renderTemplate(
@@ -612,6 +637,7 @@ export async function renderTemplate(
   data: unknown,
   opts: Options,
 ): Promise<RenderedMessage> {
+  let part: TemplateIssue['part'] = 'subject';
   try {
     const liquid = t.mode === 'markdown' ? markdown : system;
     const scope = project(
@@ -630,7 +656,9 @@ export async function renderTemplate(
         timeZone: opts.timeZone,
         escape,
       });
-      const output = String(await liquid.render(templates, context));
+      const output = checkedOutput(
+        String(await liquid.render(templates, context)),
+      );
       context.renderLimit.check();
       return { output, context };
     };
@@ -642,6 +670,7 @@ export async function renderTemplate(
         .trim()
         .match(/^.{0,200}/u)?.[0] ?? '';
     header.context.renderLimit.check();
+    part = 'body';
     const { output: text, context } = await render(
       parts.text,
       t.mode === 'markdown' ? 'markdown' : 'plain',
@@ -652,13 +681,15 @@ export async function renderTemplate(
     return { subject, text, html };
   } catch (error) {
     // Liquid errors include the template and may include member data. Never attach a cause.
+    const position =
+      error instanceof LiquidError ? error.token.getPosition() : undefined;
     if (error instanceof UndefinedVariableError)
-      throw new TemplateRenderError('unknown_field');
+      throw new TemplateRenderError('unknown_field', part, position);
     const cause = error instanceof LiquidError ? error.originalError : error;
     if (cause instanceof TemplateRenderError)
-      throw new TemplateRenderError(cause.code);
+      throw new TemplateRenderError(cause.code, part, position);
     if (cause instanceof Error && cause.message.endsWith('limit exceeded'))
-      throw new TemplateRenderError('too_large');
-    throw new TemplateRenderError('syntax');
+      throw new TemplateRenderError('too_large', part, position);
+    throw new TemplateRenderError('syntax', part, position);
   }
 }

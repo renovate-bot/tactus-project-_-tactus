@@ -336,6 +336,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 ### Audience-expression grammar (v1)
 
+**Built (2026-12-29, #140).** Event and production-start reminders pass the occurrence's production to the audience resolver. The production references `subject` and `subjectPrevious` and season reference `subject` resolve to IDs before compilation. A recurring rule, group or report schedule using these references fails validation with `subjectRefOutsideRule`.
+
 ```
 Expr     := And(Expr[]) | Or(Expr[]) | Not(Expr) | Operand
 TimeRef  := Now | AsOf(date) | During(range) | AtFact      // AtFact = time of the enclosing fact
@@ -569,6 +571,10 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 ## 11. Notifications (ADR-026)
 
+**Built (2026-12-29, #140).** The [reminder presets](../packages/notify/README.md#reminder-presets) install editable rules and templates. `unanswered_rsvp_nag` lists each singer's unanswered upcoming events, optionally filtered by type. The `recipient.unanswered_events` list excludes events whose effective invitation mode is `calendar_only`. A rule using this list skips an otherwise eligible recipient with no qualifying event and counts them in `reminder_run.suppressed_empty`. The `welcome_new` and `welcome_returner` rules target members joining the subject production after sitting out its predecessor. Acceptance in the subject season distinguishes new members from returners.
+
+**Built (2026-12-29, #69).** `reminder_rule` stores a weekly local cadence or a minute offset from an event or the first non-cancelled event of a production. Rules can filter by event type or select an ensemble (defaulting to the org's default). Cancelled subjects never fire. `reminder_run` records one outcome per rule and event ID, production ID or recurring local date. Moving a subject cannot repeat its run. `reminder_skip` tracks missed relative occurrences by subject key and fire time, separately from completed runs. Each person gets at most one notification per run. Approved leave covering the local fire day or the subject event suppresses it. The cap defaults to one per person per rule per 24 hours. Urgency is normal or low, and the category excludes account security. See the [invariant 22 tests](../packages/mail/src/reminders.test.ts).
+
 **Built (2026-12-29, #68).** `notification` records a source as `origin` (report or reminder), `origin_id` (schedule or rule) and `run_id`. The unique key `(org_id, run_id, recipient_org_person_id)` enforces one inbox item per person per run. The rendered `email` is stored at commit and is null when there is no address. `notification_delivery` records the result per channel. Inbox state (`read_at`, `done_at`, `archived_at`) and `opened_at` await #88.
 
 **Built (2026-12-29, #67).** The org-scoped `message_template` stores a unique name, kind, subject, Markdown body, catalog version and update instant. The version 1 catalogs cover `event_relative`, `production_start_relative` and `recurring`. [Catalog tests](../packages/notify/src/templates/catalogs/catalogs.test.ts) enforce invariant 21 on every field, including list items.
@@ -677,6 +683,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 9. Audience compilation emits only parameterized SQL. #38 covers exact SQL snapshots and literal invariance in `packages/audience/src/compile.test.ts`.
    - 2026-12-27 (#39) added `packages/audience/src/compiler-fuzz.test.ts` for statement shape, parameter binding and parser robustness. In the same directory, `equivalence.test.ts` compares results with an independent in-memory evaluator for two synthetic organizations and checks hostile literals, tenant isolation, complements and error redaction.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
+    - [Template previews and author test sends](../apps/api/src/message-templates.test.ts) check the rendered response, captured mail, delivered MIME and logs with sensitive OrgPerson canaries.
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
     - [Notification email](../packages/mail/src/invariant-10.test.ts) (#68) checks every merge catalog through the stored inbox, evaluation capture, recording provider, delivery rows and logs.
     - Each sink adds its own scenario to this test, including logs (#23), server Sentry (#50), [browser (#147)](../apps/web/src/sentry.test.ts), mail (#66, #68) and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).
@@ -698,9 +705,10 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
-21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts).
+21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts), [API errors](../apps/api/src/message-templates.test.ts).
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
-    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). Leave filtering belongs to the reminder planner.
+    - RSVP reminders omit calendar-only events from each recipient's unanswered list and skip the recipient if that list is empty (2026-12-29, #140).
+    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). The [reminder tests](../packages/mail/src/reminders.test.ts) cover leave, overlapping audiences, concurrent ticks and rescheduling (#69). They also cover invitation-mode precedence, empty unanswered lists and subject-relative welcomes (#140).
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.

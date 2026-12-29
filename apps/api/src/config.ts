@@ -18,6 +18,7 @@ export interface AppConfig {
   readonly env: z.infer<typeof Environment>;
   readonly databaseUrl: string;
   readonly appOrigin: string;
+  readonly notifyMailDomain?: string | undefined;
   readonly mail: MailConfig;
   readonly auth: {
     readonly secret: string;
@@ -169,6 +170,11 @@ export function parseAppConfig(env: Env): AppConfig {
     env: environment,
     databaseUrl: database,
     appOrigin: origin,
+    notifyMailDomain: read(
+      env,
+      'TACTUS_NOTIFY_MAIL_DOMAIN',
+      z.hostname().optional(),
+    ),
     mail,
     auth: {
       secret,
