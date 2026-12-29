@@ -18,6 +18,7 @@ import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandForbidden } from '../errors.ts';
 import { defineTaskHandler } from '../jobs/define.ts';
 import { tenantOf } from '../people/profile.ts';
+import { lockSchedule } from './report-schedule.ts';
 
 export { deliverEmailTask };
 
@@ -33,9 +34,12 @@ export type NotificationSender = (
     replay: null;
   },
   mail: OutboundMail,
+  /** Run after the mail gate's locks and before either capture or send. */
+  checkReportAccess?: () => Promise<boolean>,
 ) => Promise<
   | { status: 'sent'; send: SendResult }
   | { status: 'captured'; capturedMailId: string }
+  | { status: 'excluded' }
   | {
       status: 'failed';
       errorKind: Exclude<DeliveryErrorKind, 'live_not_ready'>;
@@ -44,7 +48,7 @@ export type NotificationSender = (
 >;
 
 type Outcome =
-  | Awaited<ReturnType<NotificationSender>>
+  | Exclude<Awaited<ReturnType<NotificationSender>>, { status: 'excluded' }>
   | ({ status: 'failed' } & Omit<FailNotificationDeliveryInput, 'deliveryId'>);
 
 class DeliveryFailure extends AppError<'Notification delivery failed'> {
@@ -58,6 +62,75 @@ class DeliveryFailure extends AppError<'Notification delivery failed'> {
 const { notification: n, notificationDelivery: d } = schema;
 const system = ['job.notify.deliver_email'] as const;
 const authorize = () => Promise.reject(new CommandForbidden());
+// Bind the queued address and subject to the same schedule revision. A deleted
+// schedule, a changed address or an unverifiable permission suppresses delivery.
+async function verifyReport(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  row: NonNullable<Awaited<ReturnType<typeof lockQueued>>>,
+) {
+  const orgId = tenantOf(ctx);
+  const { reportRun: r, orgPerson: p, person, policyBinding: policy } = schema;
+  // Take the schedule lock before reading its run, in the same order as deletion.
+  const { schedule } = await lockSchedule(tx, orgId, row.originId, 'share');
+  const match = and(
+    eq(r.orgId, orgId),
+    eq(r.id, row.runId),
+    eq(r.scheduleId, row.originId),
+  );
+  const [current] = await tx
+    .select({ revision: r.revision, email: p.email })
+    .from(r)
+    .innerJoin(p, and(eq(p.orgId, orgId), eq(p.id, row.orgPersonId)))
+    .innerJoin(person, eq(person.id, p.personId))
+    .where(match)
+    .for('share', { of: [person, p] });
+  // Keep the login binding, assignments and subject stable from the canonical
+  // permission lookup through the outbound send. Lock facts in a fixed order.
+  await tx
+    .select({ id: policy.id })
+    .from(policy)
+    .where(and(eq(policy.orgId, orgId), eq(policy.policy, 'login_access')))
+    .for('share');
+  for (const fact of [
+    schema.roleAssignment,
+    schema.groupMembership,
+    schema.positionHolder,
+    schema.sectionAssignment,
+  ]) {
+    await tx
+      .select({ id: fact.id })
+      .from(fact)
+      .where(and(eq(fact.orgId, orgId), eq(fact.orgPersonId, row.orgPersonId)))
+      .orderBy(fact.id)
+      .for('share');
+  }
+  if (row.subjectType && row.subjectId) {
+    const target = schema[row.subjectType];
+    await tx
+      .select({ id: target.id })
+      .from(target)
+      .where(and(eq(target.orgId, orgId), eq(target.id, row.subjectId)))
+      .for('share');
+  }
+  const subject =
+    row.subjectType && row.subjectId
+      ? { type: row.subjectType, id: row.subjectId }
+      : null;
+  if (
+    schedule?.active &&
+    current?.revision === schedule.revision &&
+    current.email &&
+    current.email === row.email?.to[0]?.address &&
+    (await ctx.job?.checkReportAccess?.(tx, schedule, subject, row.orgPersonId))
+  )
+    return true;
+  await tx
+    .update(r)
+    .set({ excludedCount: sql`${r.excludedCount}+1` })
+    .where(match);
+  return false;
+}
 export const SendNotificationDeliveryInput = z.strictObject({
   deliveryId: z.uuid(),
 });
@@ -89,6 +162,10 @@ async function lockQueued(tx: CommandTx, orgId: string, deliveryId: string) {
     .select({
       origin: n.origin,
       originId: n.originId,
+      runId: n.runId,
+      orgPersonId: n.recipientOrgPersonId,
+      subjectType: n.subjectType,
+      subjectId: n.subjectId,
       email: n.email,
       category: n.category,
     })
@@ -175,6 +252,9 @@ export async function sendNotificationDelivery(
             replay: null,
           },
           row.email,
+          row.origin === 'report'
+            ? () => verifyReport(tx, ctx, row)
+            : undefined,
         )
       : { status: 'failed', errorKind: 'gate_error', errorCode: null };
   if (outcome.status === 'failed') {
@@ -183,6 +263,14 @@ export async function sendNotificationDelivery(
     await tx.execute(sql`rollback to savepoint notification_send`);
   }
   await tx.execute(sql`release savepoint notification_send`);
+  // An exclusion precedes all mail effects. Commit its administrator warning
+  // and terminal delivery status together with the original command timestamp.
+  if (outcome.status === 'excluded')
+    return finish(tx, ctx, deliveryId, {
+      status: 'failed',
+      errorKind: 'gate_error',
+      errorCode: null,
+    });
   if (outcome.status === 'sent') await recordOutboundEmail(tx, orgId, 1);
   await finish(tx, ctx, deliveryId, outcome);
   return outcome.status === 'failed' ? outcome : outcome.status;

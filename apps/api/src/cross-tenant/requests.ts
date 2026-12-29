@@ -14,7 +14,22 @@ export const REQUEST_BUILDERS: Readonly<
     query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
   }),
   listPeople: () => ({ query: { limit: '5' } }),
+  createReportSchedule: (ids) => ({
+    body: reportBody(ids('position'), 'Second'),
+  }),
+  updateReportSchedule: (ids) => ({
+    body: reportBody(ids('position'), 'Changed'),
+  }),
   addMailAllowlistEntry: () => ({
     body: { address: 'cross-tenant@example.test' },
   }),
 };
+
+export function reportBody(positionId: string, name: string) {
+  return {
+    name,
+    kind: 'rsvp_list',
+    cadence: { weekdays: [2], time: '07:30' },
+    recipients: [{ kind: 'position', positionId }],
+  };
+}

@@ -157,3 +157,63 @@ attempt number on completion.
 
 Delivery is **at least once**. If a provider accepts the message and the
 database commit fails, the retry may send another copy.
+
+## Report schedules
+
+Inject a registry from the composition root with
+`createReportKindRegistry(kinds, reportPermissions)`. The permission lookup
+comes from `@tactus/commands`. Without one, every candidate is excluded.
+
+Set the worker's `TACTUS_APP_ORIGIN` and `TACTUS_NOTIFY_MAIL_DOMAIN` to the
+application origin and sender base domain. Include the corresponding org
+sender domains in `TACTUS_MAIL_FROM_DOMAINS`. Missing or invalid settings fail
+planning closed. The live readiness gate still applies to Admin reports.
+Evaluation sends only to allowlisted destinations and captures other mail.
+
+Weekly cadences use sorted, unique ISO weekdays (Monday is 1) and a local
+`HH:MM` in the org zone. Select all seven days for a daily report. Temporal
+moves times in a DST gap forward by the gap and picks the earlier instant in
+a fold. Every minute `notify.tick` enqueues a tenant-scoped `notify.org_tick`.
+Register another `DueFinder` in the worker's `createTick` list to share this
+window. The report finder considers occurrences in the last 60 minutes,
+excluding the start and including the end. It warns once for stale dates,
+skips inactive schedules and ignores occurrences before the latest edit.
+
+`planReportRun` reads through a read-only transaction with the clock pinned
+to the occurrence. Resolve audience membership and positions at that time.
+Recipients need a linked, provisioned and verified login. They must also meet
+the current login policy and pass the kind's current app access check.
+The worker acquires the lifecycle lock and checks live readiness. After
+the mail gate locks the allowlist, it calls the worker's report check before
+either capture or send. The check locks the report and access rows, then
+evaluates role and policy validity at the current wall-clock instant.
+The delivery update, event and audit record keep the command's original
+timestamp. The schedule, identity, address, login policy, existing recipient
+assignments and report subject stay locked through the send.
+A dynamic login policy can also depend on other
+facts, including newly inserted rows. Changes to those facts after the check
+cannot retract a message already handed to the sender.
+
+The run's `excludedCount` warns admins of inaccessible recipients without
+revealing their identities. A delivery-time exclusion happens before any
+capture or send, so the worker commits the warning and the failed delivery
+together. A duplicate job leaves the count unchanged.
+A replay uses the same planner with inert tokens and never commits its output.
+A worker commits the run, notifications and jobs together. A planning failure
+records a fixed code and completes the occurrence.
+
+### Adding a kind
+
+1. Implement `ReportKind<P>` with a unique snake_case name, urgency and a
+   strict Zod object with defaults. Parameters must be directory data.
+2. Share `canView` with the app view for the same org and subject. Include
+   every relevant target and reject missing or unverifiable targets.
+3. Make `plan` return `send: false` when the send condition fails. Otherwise
+   return the report data, subject reference and short inbox description.
+   Apply canonical roster, scoring and as-of queries at the pinned instant.
+4. Define a merge field catalog with classified column sources and a
+   code-owned system template. Registration checks the catalog and compiles
+   once. Rendering uses the org locale and zone, once per occurrence.
+5. Add the kind in `apps/api/src/reports.ts` for both entrypoints. Test
+   conditions, time travel, access revocation, delivery and sensitive-data
+   canaries. The synthetic RSVP kind lives only in `@tactus/notify/testing`.

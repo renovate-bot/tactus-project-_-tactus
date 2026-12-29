@@ -19,6 +19,8 @@ import {
 } from './fixtures/index.ts';
 import {
   CHANNELS,
+  REPORT_OUTCOMES,
+  REPORT_ERROR_KINDS,
   DELIVERY_STATUSES,
   DELIVERY_ERROR_KINDS,
   MAIL_ERROR_CODES,
@@ -50,6 +52,8 @@ dbTest(
 
 dbTest('notification CHECK lists exactly match the domain', async ({ db }) => {
   for (const [name, values] of [
+    ['report_run_outcome_check', REPORT_OUTCOMES],
+    ['report_run_error_kind_check', REPORT_ERROR_KINDS],
     ['notification_category_check', NOTIFICATION_CATEGORIES],
     ['notification_origin_check', NOTIFICATION_ORIGINS],
     ['notification_subject_type_check', NOTIFICATION_SUBJECTS],

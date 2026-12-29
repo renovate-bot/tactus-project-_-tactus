@@ -393,6 +393,8 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 ## Notifications
 
+`report_schedule.create`, `.update` and `.delete` require admin write access. Pass the registry in `runCommand` options for validation. The `notify.tick` cron alone may run `notify.fan_out_ticks`. Its per-org jobs may run `report_schedule.run`, `.record_failure` and `.skip`. Skips advance the missed-occurrence watermark once per outage. See [report schedules](../notify/README.md#report-schedules).
+
 `message_template.create`, `message_template.update` and `message_template.delete`
 require org-wide `comms:write`. Create and update compile the full source against
 the current catalog and reject `invalid_template` with issue locations or
@@ -404,7 +406,9 @@ A source calls `commitPlannedEmails()` in its authorized command to write
 purpose `job.notify.deliver_email` can execute `notification_delivery.send`
 and `notification_delivery.fail`. Both lock the queued row and emit
 `notification_delivery.finished` once on a state change. The worker injects
-the gated sender and Graphile attempt count separately from the job payload.
+the gated sender, report access check and Graphile attempt count separately
+from the job payload. The access check uses the worker's wall clock after the
+delivery locks are held. The command's clock stays frozen for all writes.
 See [notification delivery](../notify/README.md#plan-and-commit).
 
 ## Extension points
