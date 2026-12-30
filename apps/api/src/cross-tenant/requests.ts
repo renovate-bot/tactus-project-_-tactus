@@ -1,3 +1,4 @@
+import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
 import type { schema } from '@tactus/db';
 
 export type IdSource<K extends string> = (table: K) => string;
@@ -27,6 +28,7 @@ export const REQUEST_BUILDERS: Readonly<
     query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
   }),
   listPeople: () => ({ query: { limit: '5' } }),
+  putAttendancePolicy: () => ({ body: ATTENDANCE_POLICY_PRESETS.cantori }),
   installReminderPreset: (ids) => ({
     body: {
       preset: 'unanswered_rsvp_nag',
@@ -50,6 +52,12 @@ export const REQUEST_BUILDERS: Readonly<
       ids('orgPerson'),
       'Changed reminder',
     ),
+  }),
+  replayScheduledRun: (ids) => ({
+    body: {
+      target: { kind: 'report_schedule', id: ids('reportSchedule') },
+      asOf: '2026-03-03T23:30:00Z',
+    },
   }),
   createReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Second'),
