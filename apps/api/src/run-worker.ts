@@ -10,6 +10,7 @@ import type {
 import { createJobRunner } from '@tactus/commands/jobs';
 import type { NotifyConfig, ReportKindRegistry } from '@tactus/notify';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
+import { importFlagsFromEnv } from '@tactus/import/api';
 import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
@@ -21,6 +22,7 @@ import {
 import { deadJobsCron } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
+const ImportMode = z.enum(['off', 'local']).default('off');
 const Concurrency = z
   .string()
   .regex(/^[0-9]+$/)
@@ -48,7 +50,10 @@ export interface WorkerOptions {
 }
 
 /** The settings, or the literal message for the first bad one. */
-function parseSettings({ env, args }: WorkerOptions) {
+export function parseSettings({
+  env,
+  args,
+}: Pick<WorkerOptions, 'env' | 'args'>) {
   if (args.length > 1 || (args.length === 1 && args[0] !== '--once')) {
     return { problem: 'the only argument is --once' } as const;
   }
@@ -75,8 +80,21 @@ function parseSettings({ env, args }: WorkerOptions) {
     return {
       problem: 'TACTUS_BOOTSTRAP_EMAILS contains an invalid entry',
     } as const;
+  const importMode = ImportMode.safeParse(env['TACTUS_IMPORT_WORKER']);
+  if (!importMode.success)
+    return { problem: 'TACTUS_IMPORT_WORKER must be off or local' } as const;
+  let importFlags;
+  try {
+    importFlags = importFlagsFromEnv(env);
+  } catch {
+    return {
+      problem: 'TACTUS_MONDAY_IMPORT_ORGS contains an invalid entry',
+    } as const;
+  }
   return {
     emails,
+    importMode: importMode.data,
+    importFlags,
     once: args.length === 1,
     queueUrl: queueUrl.data,
     appUrl: appUrl.data,
@@ -138,6 +156,17 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
   if ('problem' in settings) {
     return fail(settings.problem);
   }
+  let imports;
+  if (settings.importMode === 'local') {
+    try {
+      // Keep connectors and storage clients out of the default worker.
+      const env = { ...options.env };
+      const { prepareLocalImports } = await import('./jobs/imports.ts');
+      imports = await prepareLocalImports(env, settings.importFlags);
+    } catch {
+      return fail('invalid local import worker configuration');
+    }
+  }
   const { once, concurrency } = settings;
 
   // Signals are caught from the start, so one that arrives during startup still stops cleanly.
@@ -182,7 +211,10 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       }),
       clock,
       log,
-      taskHandlers,
+      taskHandlers: [
+        ...taskHandlers,
+        ...(imports?.({ pool: app, clock, logger: log }) ?? []),
+      ],
       cronHandlers: [
         ...cronHandlers,
         deadJobsCron(queue, log),

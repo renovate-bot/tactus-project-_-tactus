@@ -1,16 +1,17 @@
-import { schema, uuidv7 } from '@tactus/db';
+import { getOrg, schema, uuidv7 } from '@tactus/db';
 import {
   ImportFingerprint,
   ImportJson,
   REVIEW_ITEM_STATUSES,
   type ImportReviewCounts,
-  type ImportRunCounts,
+  ImportRunCounts,
 } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
+import { CreateOrgInput } from '../people/orgs.ts';
 import { lockImportRun, refuseImportActor } from './shared.ts';
 
 const { importReviewItem, importRun } = schema;
@@ -66,7 +67,10 @@ export function validateMappingReviewItem<P, V>(
 
 export const RecordMappingInput = z.strictObject({
   runId: z.uuid(),
+  mappingId: z.uuid().optional(),
+  org: CreateOrgInput.pick({ name: true, timeZone: true }).strict().optional(),
   items: z.array(MappingReviewItem),
+  dropped: ImportRunCounts.shape.dropped,
 });
 
 export type RecordMappingInput = z.infer<typeof RecordMappingInput>;
@@ -85,7 +89,22 @@ export async function recordMapping(
   input: RecordMappingInput,
 ): Promise<ImportRunCounts> {
   const { runId, items } = input;
-  const { orgId } = await lockImportRun(tx, ctx, runId);
+  const { orgId, orgName, timeZone } = await lockImportRun(
+    tx,
+    ctx,
+    runId,
+    input.mappingId,
+  );
+
+  // Pre-upgrade runs pin the exact inputs of their first successful mapping.
+  // If a concurrent pass already pinned other settings, preserve its preview.
+  if (
+    orgName !== null &&
+    input.org &&
+    (orgName !== input.org.name || timeZone !== input.org.timeZone)
+  )
+    throw new CommandRejected('commit_conflict', { status: 409 });
+  const pin = orgName === null ? (input.org ?? (await getOrg(tx))) : undefined;
 
   const reviews = new Map<string, ImportReviewCounts>();
   const subjects = new Map<string, Set<string>>();
@@ -118,15 +137,18 @@ export async function recordMapping(
       id: importReviewItem.id,
       kind: importReviewItem.kind,
       subjectKey: importReviewItem.subjectKey,
+      fingerprint: importReviewItem.fingerprint,
     });
 
-  const previousIds = new Map<string, Map<string, string>>();
-
-  for (const row of previous) {
-    const ids = previousIds.get(row.kind) ?? new Map<string, string>();
-    ids.set(row.subjectKey, row.id);
-    previousIds.set(row.kind, ids);
-  }
+  // A review ID identifies the subject the admin saw. A decision in an
+  // earlier stage can change its facts while leaving the subject key intact.
+  const identity = ({
+    kind,
+    subjectKey,
+    fingerprint,
+  }: Pick<MappingReviewItem, 'kind' | 'subjectKey' | 'fingerprint'>) =>
+    JSON.stringify([kind, subjectKey, fingerprint]);
+  const previousIds = new Map(previous.map((row) => [identity(row), row.id]));
 
   // Bound the number of parameters in each INSERT while retaining
   // one transaction for the complete replacement.
@@ -136,7 +158,7 @@ export async function recordMapping(
     const rows = items.slice(offset, offset + insertSize).map((item) => ({
       orgId,
       runId,
-      id: previousIds.get(item.kind)?.get(item.subjectKey) ?? uuidv7(ctx.clock),
+      id: previousIds.get(identity(item)) ?? uuidv7(ctx.clock),
       kind: item.kind,
       subjectKey: item.subjectKey,
       fingerprint: item.fingerprint,
@@ -153,11 +175,12 @@ export async function recordMapping(
   const counts: ImportRunCounts = {
     entities: {},
     reviews: Object.fromEntries(reviews),
+    ...(input.dropped && { dropped: input.dropped }),
   };
 
   await tx
     .update(importRun)
-    .set({ counts })
+    .set({ counts, ...(pin && { orgName: pin.name, timeZone: pin.timeZone }) })
     .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId)));
 
   await tx.emit({

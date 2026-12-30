@@ -71,11 +71,45 @@ const count = z
   .nonnegative({ error: 'Invalid count' });
 
 /**
- * JSON storage contract for connector configuration and review payloads.
+ * Raw JSON contract for connector configuration and review payloads.
  * Connector and review-kind schemas validate their specific shapes.
  */
 export const ImportJson = z.json();
 export type ImportJson = z.infer<typeof ImportJson>;
+
+function hasStorableText(value: ImportJson): boolean {
+  if (typeof value === 'string')
+    return !value.includes('\0') && value.isWellFormed();
+  if (value === null || typeof value !== 'object') return true;
+  if (Array.isArray(value)) return value.every(hasStorableText);
+  return Object.entries(value).every(
+    ([key, entry]) => hasStorableText(key) && hasStorableText(entry),
+  );
+}
+
+/** PostgreSQL jsonb rejects NUL and unpaired surrogates in keys and values. */
+export const StorableImportJson = ImportJson.refine(hasStorableText, {
+  error: 'Invalid import text',
+});
+
+// z.json() omits own __proto__ keys. Keep a copy of the submitted JSON so
+// strict connector and review schemas can check every key, even nested ones.
+function submittedImportJson(schema: z.ZodType<ImportJson>) {
+  return z.transform((input: ImportJson, ctx) => {
+    const result = schema.safeParse(input);
+    if (!result.success) {
+      for (const issue of result.error.issues) ctx.addIssue({ ...issue });
+      return z.NEVER;
+    }
+    try {
+      return structuredClone(input);
+    } catch {
+      // A non-JSON command caller can supply an uncloneable value at a skipped key.
+      ctx.addIssue({ code: 'custom', message: 'Invalid import JSON' });
+      return z.NEVER;
+    }
+  });
+}
 
 /** Directory data only. Credentials belong in the SecretStore. */
 export type ImportSourceConfig = Record<string, ImportJson>;
@@ -107,28 +141,42 @@ export const ImportRunProgress = z
   .strictObject({
     phase: z.enum(IMPORT_RUN_STATUSES, { error: 'Invalid import phase' }),
     sourceId: id.optional(),
+    mappingId: id.optional(),
     done: count,
     total: count.optional(),
+  })
+  .refine(({ phase, mappingId }) => !mappingId || phase === 'mapping', {
+    error: 'Invalid mapping pass',
   })
   .transform(
     ({
       phase,
       sourceId,
+      mappingId,
       done,
       total,
     }): {
       phase: ImportRunStatus;
       sourceId?: string;
+      mappingId?: string;
       done: number;
       total?: number;
     } => ({
       phase,
       ...(sourceId === undefined ? {} : { sourceId }),
+      ...(mappingId === undefined ? {} : { mappingId }),
       done,
       ...(total === undefined ? {} : { total }),
     }),
   );
 export type ImportRunProgress = z.infer<typeof ImportRunProgress>;
+
+/** Closed snapshot upload IDs keyed by source ID, retained across a wipe. */
+export const ImportRunUploads = z.record(
+  z.uuid().lowercase(),
+  z.uuid().lowercase(),
+);
+export type ImportRunUploads = z.infer<typeof ImportRunUploads>;
 
 export const ImportEntityCounts = z.strictObject({
   created: count,
@@ -148,6 +196,8 @@ export type ImportReviewCounts = z.infer<typeof ImportReviewCounts>;
 export const ImportRunCounts = z.strictObject({
   entities: z.record(z.string(), ImportEntityCounts),
   reviews: z.record(z.string(), ImportReviewCounts),
+  /** Source record counts with no product equivalent, keyed by record kind. */
+  dropped: z.record(z.string().regex(/^[a-z]+\.[a-z_]+$/), count).optional(),
 });
 export type ImportRunCounts = z.infer<typeof ImportRunCounts>;
 
@@ -155,3 +205,87 @@ export const ImportFingerprint = z
   .string({ error: 'Invalid fingerprint' })
   .regex(/^[0-9a-f]{64}$/, { error: 'Invalid fingerprint' });
 export type ImportFingerprint = z.infer<typeof ImportFingerprint>;
+
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(hasStorableText, { error: 'Invalid import label' });
+const sourceConfig = submittedImportJson(StorableImportJson);
+const sourceId = z.uuid().toLowerCase();
+const runId = z.uuid().toLowerCase();
+const reviewItemId = z.uuid().toLowerCase();
+
+export const EnsureImportProfileInput = z.strictObject({
+  preset: z.enum(PROFILE_PRESETS),
+});
+export type EnsureImportProfileInput = z.infer<typeof EnsureImportProfileInput>;
+export const CreateImportSourceInput = z.strictObject({
+  connector: z.enum(CONNECTOR_KINDS),
+  label,
+  config: sourceConfig,
+});
+export type CreateImportSourceInput = z.infer<typeof CreateImportSourceInput>;
+export const UpdateImportSourceInput = z.strictObject({
+  sourceId,
+  label: label.optional(),
+  config: sourceConfig.optional(),
+});
+export type UpdateImportSourceInput = z.infer<typeof UpdateImportSourceInput>;
+export const ImportSourceInput = z.strictObject({ sourceId });
+export type ImportSourceInput = z.infer<typeof ImportSourceInput>;
+export const SetImportSourceSecretInput = ImportSourceInput.extend({
+  secretRef: z.string(),
+  // The API observes this state before creating a new secret outside Postgres.
+  expected: z
+    .strictObject({
+      connector: z.enum(CONNECTOR_KINDS),
+      config: z.record(z.string(), ImportJson),
+      secretRef: z.string().nullable(),
+    })
+    .optional(),
+});
+export type SetImportSourceSecretInput = z.infer<
+  typeof SetImportSourceSecretInput
+>;
+export const StartImportRunInput = z.strictObject({
+  mode: z.enum(IMPORT_RUN_MODES),
+  autoCommit: z.boolean(),
+});
+export type StartImportRunInput = z.infer<typeof StartImportRunInput>;
+export const ImportRunInput = z.strictObject({ runId });
+export type ImportRunInput = z.infer<typeof ImportRunInput>;
+export function importDecisionBatch<T extends z.ZodType>(value: T) {
+  return z.array(z.strictObject({ reviewItemId, value })).min(1).max(500);
+}
+export const RecordImportDecisionsInput = ImportRunInput.extend({
+  // Validate PostgreSQL text after the kind schema so errors carry the batch index.
+  decisions: importDecisionBatch(submittedImportJson(ImportJson)),
+});
+export type RecordImportDecisionsInput = z.infer<
+  typeof RecordImportDecisionsInput
+>;
+export const ResetImportDecisionsInput = ImportRunInput.extend({
+  reviewItemIds: z.array(reviewItemId).min(1).max(500),
+});
+export type ResetImportDecisionsInput = z.infer<
+  typeof ResetImportDecisionsInput
+>;
+
+const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
+  queued: ['fetching', 'cancelled'],
+  fetching: ['mapping', 'cancelled', 'failed'],
+  mapping: ['awaiting_review', 'cancelled', 'failed'],
+  awaiting_review: ['mapping', 'committing', 'cancelled'],
+  committing: ['committed', 'failed'],
+  committed: [],
+  failed: [],
+  cancelled: [],
+};
+
+export function canTransitionImportRun(
+  from: ImportRunStatus,
+  to: ImportRunStatus,
+): boolean {
+  return transitions[from].includes(to);
+}

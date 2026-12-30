@@ -6,6 +6,7 @@ import type {
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
 import type { Actor, DbExecutor } from '@tactus/db';
 import type { ReplayMailer } from './evaluation/replay.ts';
+import type { ImportRegistry } from './import/registry.ts';
 import type { NotificationSender } from './notify/delivery.ts';
 import type { TemplateTestMail } from './notify/template-preview.ts';
 import type { EventSource } from '@tactus/domain';
@@ -17,6 +18,7 @@ export interface CommandContext extends TimeContext {
   /** The tenant for `org` commands; `null` for `platform` commands. */
   readonly orgId: string | null;
   readonly source: EventSource;
+  readonly imports?: ImportRegistry;
 }
 
 /** What `authorize` and `handler` see: the context, plus the command's frozen instant. */

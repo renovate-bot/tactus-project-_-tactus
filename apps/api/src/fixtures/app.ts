@@ -36,12 +36,19 @@ import type { AppDeps } from '../context.ts';
 import { registerAuthFixture } from './auth.ts';
 import { mountTimeTravelFixtures } from './time-travel.ts';
 
+type FixtureOptions = Pick<
+  AppDeps,
+  'imports' | 'secretWriter' | 'errorReporter' | 'notifyMailDomain'
+> & {
+  captureRequests?: boolean;
+};
+
 function buildFixture(
   pool: AppDeps['pool'],
   clock: FixedClock,
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
-  notifications: Pick<AppDeps, 'notifyMailDomain'> = {
+  { captureRequests, ...options }: FixtureOptions = {
     notifyMailDomain: 'mail.example.test',
   },
 ) {
@@ -51,12 +58,14 @@ function buildFixture(
     policy: redactionPolicy([]),
     destination: {
       write(line) {
-        if (!line.includes('"msg":"request"')) logs.destination.write(line);
+        if (captureRequests || !line.includes('"msg":"request"'))
+          logs.destination.write(line);
       },
     },
   });
 
   const deps = {
+    ...options,
     reports: createReportKindRegistry([rsvpListReportKind], reportPermissions),
     clock,
     logger,
@@ -64,7 +73,6 @@ function buildFixture(
     mail,
     orgMailer: createOrgMailer({ provider: mail, logger }),
     appOrigin,
-    ...notifications,
     auth: {
       secret: randomBytes(32).toString('hex'),
       mailFrom: {
@@ -95,7 +103,7 @@ export function setupWithDb(
   freshDb: { appPool(): Pool },
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
-  notifications?: Pick<AppDeps, 'notifyMailDomain'>,
+  options?: FixtureOptions,
 ) {
   const pool = freshDb.appPool();
   const fixture = buildFixture(
@@ -103,7 +111,7 @@ export function setupWithDb(
     new FixedClock(SYNTHETIC_NOW),
     mail,
     appOrigin,
-    notifications,
+    options,
   );
   registerAuthFixture(fixture.app, fixture.deps);
   return { ...fixture, pool };

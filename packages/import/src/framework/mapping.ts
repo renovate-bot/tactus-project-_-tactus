@@ -5,8 +5,12 @@ import {
   withReadTransaction,
   type CommandContext,
 } from '@tactus/commands';
-import { schema, uuidv7 } from '@tactus/db';
-import { ExternalKey, type ProfilePreset } from '@tactus/domain';
+import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
+import {
+  ExternalKey,
+  ImportRunUploads,
+  type ProfilePreset,
+} from '@tactus/domain';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { canonicalJson } from './canonical.ts';
@@ -35,7 +39,8 @@ import type {
 const { importRun, importProfile, importSource, importDecision, externalRef } =
   schema;
 
-interface MappingState {
+interface MappingState extends Pick<StageInput, 'org' | 'importedAt'> {
+  uploads: ReadonlyMap<string, string>;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
   decisions: readonly StoredDecision[];
@@ -52,10 +57,14 @@ async function readMappingState(
   orgId: string,
   runId: string,
 ): Promise<MappingState> {
-  return withReadTransaction(deps.pool, ctx, async (db) => {
+  async function load(db: DbExecutor) {
     const [run] = await db
       .select({
         profileId: importRun.profileId,
+        importedAt: importRun.startedAt,
+        orgName: importRun.orgName,
+        timeZone: importRun.timeZone,
+        uploads: importRun.uploads,
         preset: importProfile.preset,
       })
       .from(importRun)
@@ -116,6 +125,9 @@ async function readMappingState(
           id: externalRef.externalId,
           entityType: externalRef.entityType,
           entityId: externalRef.entityId,
+          createdInRunId: externalRef.createdInRunId,
+          createdAsAlias: externalRef.createdAsAlias,
+          personPrimary: externalRef.personPrimary,
         })
         .from(externalRef)
         .where(
@@ -137,6 +149,9 @@ async function readMappingState(
           Object.freeze({
             entityType: ref.entityType,
             entityId: ref.entityId,
+            createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
+            createdAsAlias: ref.createdAsAlias,
+            personPrimary: ref.personPrimary,
           }),
         );
       }
@@ -158,18 +173,27 @@ async function readMappingState(
       },
     };
 
+    const { name, timeZone } =
+      run.orgName !== null && run.timeZone !== null
+        ? { name: run.orgName, timeZone: run.timeZone }
+        : await getOrg(db);
     return {
+      org: Object.freeze({ name, timeZone }),
+      importedAt: run.importedAt,
+      uploads: new Map(Object.entries(ImportRunUploads.parse(run.uploads))),
       preset: run.preset,
       sources: Object.freeze(sources.map((source) => Object.freeze(source))),
       decisions,
       refs: Object.freeze(refs),
     };
-  });
+  }
+  return withReadTransaction(deps.pool, ctx, load, deps.signal);
 }
 
 function scopedReader(
   reader: SnapshotReader,
   sources: readonly ImportSourceRow[],
+  signal: AbortSignal | undefined,
 ): SnapshotReader {
   const allowed = new Set(sources.map((source) => source.id));
 
@@ -183,7 +207,19 @@ function scopedReader(
         throw new ImportError('unexpected_response');
       }
 
-      return reader.read(sourceId, schemas, kind);
+      async function* records() {
+        signal?.throwIfAborted();
+        for await (const record of reader.read(sourceId, schemas, kind)) {
+          // Storage can stall before delivery, and the stage can pause
+          // between records. Throw inside the loop to close the iterator.
+          signal?.throwIfAborted();
+          yield record;
+          signal?.throwIfAborted();
+        }
+        signal?.throwIfAborted();
+      }
+
+      return records();
     },
   };
 }
@@ -244,21 +280,26 @@ export async function runMapping(
     const state = await readMappingState(deps, ctx, orgId, runId);
 
     const snapshot = scopedReader(
-      createSnapshotStore(deps.store, orgId, runId).reader,
+      createSnapshotStore(deps.store, orgId, runId, state.uploads).reader,
       state.sources,
+      deps.signal,
     );
 
     const decisions = createDecisionCollector(state.decisions);
     const completed = new Map<string, unknown>();
     const writes: StagedWrite[] = [];
+    const dropped = new Map<string, number>();
 
     for (const stage of stages) {
+      deps.signal?.throwIfAborted();
       const decide = decisions.forStage(stage);
       const prior = priorReader(completed);
       let active = true;
 
       const input: StageInput = {
         orgId,
+        org: state.org,
+        importedAt: state.importedAt,
         preset: state.preset,
         sources: state.sources,
         snapshot,
@@ -280,6 +321,7 @@ export async function runMapping(
 
       try {
         const result = await stage.run(input);
+        deps.signal?.throwIfAborted();
 
         if (!Array.isArray(result.writes)) {
           throw new ImportError('unexpected_response');
@@ -289,6 +331,9 @@ export async function runMapping(
           writes.push(stageWrite(stage.name, write));
         }
 
+        for (const [kind, count] of Object.entries(result.dropped ?? {})) {
+          dropped.set(kind, (dropped.get(kind) ?? 0) + count);
+        }
         completed.set(stage.name, result.data);
       } finally {
         active = false;
@@ -298,10 +343,19 @@ export async function runMapping(
     // The command replaces every review item and its counts atomically.
     const items = decisions.items();
     const revision = reviewRevision(items, state.decisions);
-    const counts = await runCommand(deps.pool, ctx, recordMappingCommand, {
-      runId,
-      items,
-    });
+    const counts = await runCommand(
+      deps.pool,
+      ctx,
+      recordMappingCommand,
+      {
+        runId,
+        mappingId: args.mappingId,
+        org: state.org,
+        items,
+        ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
+      },
+      { signal: deps.signal },
+    );
 
     return { orgId, runId, writes, counts, reviewRevision: revision };
   } catch (error) {

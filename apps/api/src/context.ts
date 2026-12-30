@@ -3,6 +3,8 @@ import type { Permissions, CommandContext } from '@tactus/commands';
 import type { OrgStatus } from '@tactus/domain';
 import type { Clock, TimeContext } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
+import type { ImportApiRegistration } from '@tactus/import/api';
+import type { SecretWriter } from '@tactus/secrets';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
 import type { MailProvider, OrgMailer } from '@tactus/mail';
@@ -72,6 +74,8 @@ export interface AppDeps {
   readonly notifyMailDomain?: string | undefined;
   readonly auth: AppConfig['auth'];
   readonly errorReporter?: ErrorReporter;
+  readonly imports?: ImportApiRegistration;
+  readonly secretWriter?: SecretWriter;
 }
 
 export interface AppEnv {

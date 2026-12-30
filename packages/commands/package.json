@@ -33,6 +33,7 @@
     "@tactus/domain": "workspace:*",
     "@tactus/notify": "workspace:*",
     "@tactus/observability": "workspace:*",
+    "@tactus/secrets": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "graphile-worker": "^0.18.0",
     "pg": "^8.23.1",

@@ -5,12 +5,17 @@ import { SystemClock, type Clock } from '@tactus/clock';
 import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
 import { createGuardedClient } from '@tactus/http-guard';
 import {
+  defaultImportRegistration,
+  importFlagsFromEnv,
+} from '@tactus/import/api';
+import {
   createMailProvider,
   createOrgMailer,
   platformOnly,
 } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
+import { secretWriterFromEnv } from '@tactus/secrets';
 import { Pool } from 'pg';
 import { productReports } from './reports.ts';
 import { createApp } from './app.ts';
@@ -24,6 +29,21 @@ import {
 } from './server.ts';
 
 type Env = Record<string, string | undefined>;
+
+export function createApiImports(env: Env) {
+  let imports;
+  try {
+    imports = defaultImportRegistration(importFlagsFromEnv(env));
+  } catch {
+    throw new ConfigError('TACTUS_MONDAY_IMPORT_ORGS');
+  }
+  if (env.TACTUS_SECRET_STORE === undefined) return { imports };
+  try {
+    return { imports, secretWriter: secretWriterFromEnv(env) };
+  } catch {
+    throw new ConfigError('TACTUS_SECRET_STORE');
+  }
+}
 
 function openPool(
   connectionString: string,
@@ -72,6 +92,7 @@ export async function startApi(
   let listening = false;
   try {
     const config = parseAppConfig(env);
+    const imports = createApiImports(env);
     pool = openPool(config.databaseUrl, logger);
 
     const client = await pool.connect();
@@ -132,6 +153,7 @@ export async function startApi(
       appOrigin: config.appOrigin,
       notifyMailDomain: config.notifyMailDomain,
       auth: config.auth,
+      ...imports,
       ...(Sentry.isInitialized()
         ? { errorReporter: createSentryReporter() }
         : {}),

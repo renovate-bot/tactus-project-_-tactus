@@ -548,10 +548,10 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
 | **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
-| **ImportRun** | profile, initiating actor, mode, progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
+| **ImportRun** | profile, initiating actor, org name and time zone for mapping, mode, progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
 | **ImportDecision** | profile, review kind, subject key, subject fingerprint and validated choice. Replay requires the same fingerprint. |
 | **ImportReviewItem** | one `import_review_item` per run, kind and subject key, with fingerprint, proposal, default, blocking flag, sort key and status (`pending`, `decided`, `defaulted`). Proposals exclude sensitive fields. |
-| **ExternalRef** | source, external type, external ID, Tactus entity type + id |
+| **ExternalRef** | source, external type, external ID, Tactus entity type + id, creating run (when known), whether first bound as an alias, whether the preferred person key |
 | **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (overrides of the ladder's at-risk threshold and whether projected absences count) |
 | **CapturedMail** | `org_id`, `id`, `origin` (report / reminder / list / notification), `origin_id`, `reason` (not_allowlisted / replay), `as_of` (replays only), `intended_recipients`, `from_header`, `reply_to`, `subject`, `text_body`, `html_body`, `headers`, `idempotency_key`, `captured_at` |
 | **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
@@ -565,8 +565,11 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 **Rules:**
 - `ImportSource.secret_ref` is an opaque `gsm:<id>` or `file:<id>` reference (#47). The ID is `tactus-<name>-<12 lowercase hex digits>`. Use [`parseSecretRef()`](../packages/secrets/README.md) before use. Keep the reference out of logs because the name can include org and source IDs.
+- A ChoirGenius source is bound to its site (the origin of `baseUrl`) once credentials are set or an `ExternalRef` points to it. This keeps stored credentials and imported IDs tied to the same choir. The label and `historyFrom` remain editable outside active runs.
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
+- **Built (2026-12-29, #56).** Each run fixes the org name and time zone for preview and commit. An import retry uses only preexisting external references to match people. Each new binding records its creating run so a partially committed alias cannot change the reviewed identity or its history keys. Commit validates every binding. Each person can have one preferred key per org. Commit records the reviewed key so a surviving alias can take over if the original key disappears. It stays preferred through evaluation wipes that preserve the administrator, including when the original key returns. A partition must keep the references to the same existing person together.
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
+- **Built (2026-12, #126).** The profile preset stays fixed throughout an active run so preview and commit use the same mapping rules. The run retains the completed upload ID for each source across an evaluation wipe.
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
   - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
 - **Built (2026-11, #60).** Evaluation mail goes only to allowlisted addresses. One CapturedMail row holds the other distinct recipients per message. Replays capture everyone, including in live orgs. The admin outbox always shows the current captures. Wipes preserve MailAllowlistEntry and purge CapturedMail.
@@ -761,6 +764,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 52. Permission grants follow §5 at the supplied wall-clock instant on tenant-visible targets. The [role matrix](../packages/commands/src/permissions/matrix.test.ts), [checker](../packages/commands/src/permissions/checker.test.ts) and [live scope tests](../packages/commands/src/permissions/resolvers.test.ts) cover scope, time and failure cases.
 53. Permission assignments and answers are cached only inside one checker instance bound to one org. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across tenant switches, grants and revocations.
 54. Two records from the same exclusive group never become one OrgPerson without an administrator decision. [Identity tests](../packages/import/src/identity/match.test.ts) cover shared addresses and indirect links (NEW-55-1 in #55).
+55. Import credentials stay in the secret store and the worker’s in-memory connector context. The database stores only the reference. [Lifecycle tests](../packages/import/src/lifecycle.test.ts) check logs, jobs, audit records, events and run errors with synthetic canaries (NEW-51b-1 in #126).
 
 ## Open questions
 None. New ones get added here as they come up.

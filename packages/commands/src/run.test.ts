@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { Temporal, timeContext, FixedClock } from '@tactus/clock';
 import { schema, uuidv7, encodeInstant } from '@tactus/db';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
@@ -94,7 +95,134 @@ async function parents(pool: Pool, orgId: string) {
   );
 }
 
+for (const kind of ['command', 'read']) {
+  for (const statement of ['begin', 'commit', 'rollback']) {
+    dbTest(
+      `abort discards a ${kind} connection waiting for ${statement}`,
+      async ({ freshDb }) => {
+        const { pool } = await seeded(freshDb, 1);
+        const controller = new AbortController();
+        const waiting = Promise.withResolvers<undefined>();
+        const resume = Promise.withResolvers<undefined>();
+        // Hold only the acknowledgement. In particular, Postgres may have
+        // committed the command by the time the worker loses its connection.
+        const delayed = {
+          async connect() {
+            const client = await pool.connect();
+            const query = client.query.bind(client);
+            return Object.create(client, {
+              query: {
+                value: (...args: unknown[]) => {
+                  const [text] = args;
+                  if (typeof text !== 'string' || !text.startsWith(statement))
+                    return Reflect.apply(query, client, args) as unknown;
+                  return query(text).then(async (result) => {
+                    waiting.resolve(undefined);
+                    await resume.promise;
+                    return result;
+                  });
+                },
+              },
+            }) as typeof client;
+          },
+        };
+        const failure = new Error('Synthetic failure');
+        const check =
+          statement === 'rollback' ? () => Promise.reject(failure) : allow;
+        const running =
+          kind === 'command'
+            ? runCommand(
+                delayed,
+                orgA,
+                { ...addParent, authorize: check },
+                { id: NEW_PARENT, label: 'delayed' },
+                { ...events, signal: controller.signal },
+              )
+            : withReadTransaction(delayed, orgA, check, controller.signal);
+        try {
+          await Promise.race([waiting.promise, running]);
+          controller.abort();
+          await expect(Promise.race([running, setImmediate()])).rejects.toBe(
+            statement === 'rollback' ? failure : controller.signal.reason,
+          );
+          expect(pool.totalCount).toBe(0);
+          const committed = kind === 'command' && statement === 'commit';
+          expect(await eventRows(pool, ORG_A)).toHaveLength(committed ? 1 : 0);
+        } finally {
+          resume.resolve(undefined);
+          await Promise.allSettled([running]);
+        }
+      },
+    );
+  }
+}
+
 describe('running a command', () => {
+  dbTest(
+    'abort discards the transaction and revokes a suspended handler before the next checkout',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb, 1);
+      const parentIds = async () =>
+        (await parents(pool, ORG_A)).map((row) => row.id).sort();
+      const before = await parentIds();
+      const controller = new AbortController();
+      const started = Promise.withResolvers<undefined>();
+      const resume = Promise.withResolvers<undefined>();
+      const late = Promise.withResolvers<PromiseSettledResult<unknown>[]>();
+      const suspended = defineCommand<
+        'synthetic.suspend',
+        z.infer<typeof addParent.input>,
+        { id: string },
+        SyntheticEvent
+      >({
+        type: 'synthetic.suspend',
+        scope: 'org',
+        input: addParent.input,
+        authorize: allow,
+        async handler(tx, ctx, input) {
+          const result = await addParent.handler(tx, ctx, input);
+          const prepared = tx.select().from(syntheticParent).prepare('late');
+          started.resolve(undefined);
+          await resume.promise;
+          late.resolve(
+            await Promise.allSettled([
+              prepared.execute(),
+              tx.emit({
+                type: 'synthetic.parent_added',
+                parentId: input.id,
+                label: 'late',
+              }),
+            ]),
+          );
+          return result;
+        },
+      });
+      const input = { id: NEW_PARENT, label: 'suspended' };
+      const interrupted = runCommand(pool, orgA, suspended, input, {
+        ...events,
+        signal: controller.signal,
+      });
+      try {
+        await Promise.race([started.promise, interrupted]);
+        controller.abort();
+        await expect(interrupted).rejects.toBe(controller.signal.reason);
+        expect(await parentIds()).toEqual(before);
+        expect(await eventRows(pool, ORG_A)).toEqual([]);
+        await runCommand(pool, orgA, addParent, input, events);
+        resume.resolve(undefined);
+        expect((await late.promise).map((r) => r.status)).toEqual([
+          'rejected',
+          'rejected',
+        ]);
+        expect(await parentIds()).toEqual([...before, NEW_PARENT].sort());
+        expect(await eventRows(pool, ORG_A)).toHaveLength(1);
+      } finally {
+        resume.resolve(undefined);
+        await Promise.allSettled([interrupted]);
+      }
+    },
+  );
+
   dbTest(
     'commits state, one event, and audit rows that share its transaction',
     async ({ freshDb }) => {

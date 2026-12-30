@@ -8,6 +8,15 @@ export type RequestBuilder<K extends string = string> = (ids: IdSource<K>) => {
   query?: Record<string, string>;
 };
 
+export const importSourceBody = {
+  connector: 'choirgenius',
+  label: 'Synthetic source',
+  config: {
+    baseUrl: 'https://example.choirgenius.com',
+    historyFrom: '2026-01-01',
+  },
+} as const;
+
 const renderTemplate: RequestBuilder<keyof typeof schema> = (ids) => ({
   body: {
     template: { id: ids('messageTemplate') },
@@ -28,6 +37,30 @@ export const REQUEST_BUILDERS: Readonly<
     query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
   }),
   listPeople: () => ({ query: { limit: '5' } }),
+  putImportProfile: () => ({ body: { preset: 'generic' } }),
+  createImportSource: () => ({ body: importSourceBody }),
+  updateImportSource: () => ({ body: { label: 'Edited synthetic source' } }),
+  putImportSourceCredentials: () => ({
+    body: { username: 'synthetic', password: 'synthetic-password' },
+  }),
+  startImportRun: () => ({ body: { mode: 'initial', autoCommit: false } }),
+  listImportRuns: (id) => ({ query: { cursor: id('importRun') } }),
+  listImportReviewItems: (id) => ({
+    query: { cursor: id('importReviewItem') },
+  }),
+  recordImportDecisions: (id) => ({
+    body: {
+      decisions: [
+        {
+          reviewItemId: id('importReviewItem'),
+          value: { kind: 'identity.unmatched', value: 'skip' },
+        },
+      ],
+    },
+  }),
+  resetImportDecisions: (id) => ({
+    body: { reviewItemIds: [id('importReviewItem')] },
+  }),
   putAttendancePolicy: () => ({ body: ATTENDANCE_POLICY_PRESETS.cantori }),
   installReminderPreset: (ids) => ({
     body: {

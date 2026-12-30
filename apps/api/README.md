@@ -31,6 +31,13 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/productions/{productionId}` | Yes (`getProduction`) | Production with events ordered by start and ID |
 | `GET /api/v1/orgs/{orgId}/events` | Yes (`listEvents`) | Events overlapping a time window |
 | `GET /api/v1/orgs/{orgId}/events/{eventId}` | Yes (`getEvent`) | Event, parent production and last schedule change |
+| `/api/v1/orgs/{orgId}/mail-allowlist/…` | Yes | Manage permitted addresses during evaluation |
+| `/api/v1/orgs/{orgId}/captured-mail/…` | Yes | List and read captured mail |
+| `GET /api/v1/orgs/{orgId}/report-kinds` | Yes (`listReportKinds`) | Registered reports and their parameter schemas |
+| `/api/v1/orgs/{orgId}/report-schedules/…` | Yes | Manage report schedules and list runs |
+| `GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` | Yes (`getPreRehearsalDashboard`) | [Pre-rehearsal dashboard](#pre-rehearsal-dashboard) |
+| `/api/v1/orgs/{orgId}/reports/pipeline/…` | Yes | [Next-production pipeline](#next-production-pipeline) |
+| `/api/v1/orgs/{orgId}/reminder-rules/…` | Yes | Install presets, manage rules and list runs |
 | `GET /api/v1/orgs/{orgId}/message-templates` | Yes (`listMessageTemplates`) | Up to 500 templates by name |
 | `GET /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`getMessageTemplate`) | Read one template |
 | `POST /api/v1/orgs/{orgId}/message-templates` | Yes (`createMessageTemplate`) | Create a template |
@@ -39,6 +46,7 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/message-template-catalogs` | Yes (`listMergeFieldCatalogs`) | Sorted merge fields for autocomplete |
 | `POST /api/v1/orgs/{orgId}/message-templates/preview` | Yes (`previewMessageTemplate`) | Render a saved template or draft |
 | `POST /api/v1/orgs/{orgId}/message-templates/test-send` | Yes (`testSendMessageTemplate`) | Test by email to yourself |
+| `/api/v1/orgs/{orgId}/imports/…` | Yes | [Import wizard](#import-wizard) |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -52,7 +60,7 @@ The app serves the full `/api/v1` path itself, so local, self-host, preview, and
 - It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
 - It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
 
-`createApp({ clock, logger, pool, appOrigin, auth, mail, orgMailer, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+`createApp` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app from [`AppDeps`](src/context.ts). The composition root supplies separate platform and org mailers, the report registry, import schemas and flags, and the credential writer when configured. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
 
 ## Configuration
 
@@ -97,6 +105,50 @@ The adapter stores email codes under a keyed identifier derived from the normali
 
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
 
+## Import wizard
+
+All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds. During mapping, `GET /runs/{runId}` returns a fresh `progress.mappingId` for each pass, including after decisions are recorded or reset.
+
+**Import jobs are off by default.** Checks and runs stay queued until a worker with [local imports](#local-imports) enabled picks them up. Configuring the API's file store or the Monday allowlist alone leaves the worker disabled. Hosted import processing remains unavailable.
+
+| Method and path | Operation | Result |
+|---|---|---|
+| `GET /profile` | `getImportProfile` | Profile ID and preset, or 404 |
+| `PUT /profile` | `putImportProfile` | Saved profile |
+| `GET /connectors` | `listImportConnectors` | Connector flags for the current org |
+| `GET /sources` | `listImportSources` | Configuration, connection status and `hasCredentials` |
+| `POST /sources` | `createImportSource` | 201 with the configured source |
+| `PATCH /sources/{sourceId}` | `updateImportSource` | Source after editing its label or configuration |
+| `PUT /sources/{sourceId}/credentials` | `putImportSourceCredentials` | 204 after replacing credentials and queuing a check |
+| `POST /sources/{sourceId}/check` | `checkImportSource` | 202 for another check |
+| `DELETE /sources/{sourceId}` | `deleteImportSource` | 204 after removing the source |
+| `GET /runs` | `listImportRuns` | Newest first, up to 50 per page |
+| `POST /runs` | `startImportRun` | 201 with the new evaluation run |
+| `GET /runs/{runId}` | `getImportRun` | Status, progress, counts and error code |
+| `GET /runs/{runId}/review-items` | `listImportReviewItems` | Up to 200 proposals in sort order, filterable by `kind` and `status` |
+| `POST /runs/{runId}/decisions` | `recordImportDecisions` | 202 for 1–500 answers and a new mapping pass |
+| `POST /runs/{runId}/decisions/reset` | `resetImportDecisions` | 202 for resetting 1–500 choices and mapping again |
+| `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
+| `POST /runs/{runId}/cancel` | `cancelImportRun` | 202 before commit begins |
+
+**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
+
+Source deletion checks the prior credential reference under the same lock. If an admin added or replaced credentials in the meantime, deletion returns `invalid_config` (422) and keeps the source. Reload before retrying.
+
+After a confirmed commit the API destroys the replaced or deleted secret. If the database connection fails during a credential save or source deletion, the database may already have committed. The API checks the source under lock in a new transaction and destroys only detached references. If verification fails, it retains the candidate secrets. Verification and cleanup failures produce a fixed warning.
+
+For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. Hosted Secret Manager client wiring remains separate.
+
+Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated org UUIDs in the API and worker. Monday is disabled by default. A [Monday configuration](../../packages/import-monday/README.md) needs only a `workspaceId` string of 1–20 digits. Board patterns and column titles have defaults. Removing an org from the list blocks new credentials and runs with Monday sources. Admins can still list and delete those sources.
+
+Source labels and configuration text must use well-formed Unicode and exclude NUL. Invalid text returns 422 with a pointer under `/body/label` or `/body/config`. The command checks configuration text again after applying connector defaults and transformations.
+
+Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
+
+The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. The read-only `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. Omit this item from decision submissions.
+
+Submit related `structure.season` edits together so the final names are unique and dates do not overlap. A ChoirGenius label or subgroup with `proposal.value.invalidName` requires an explicit rename or drop. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
+
 ## The worker
 
 The same image runs the job worker with a different entrypoint ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed)):
@@ -111,6 +163,8 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL_WORKER` | A `postgres://` URL logging in as `tactus_worker`, for graphile-worker |
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
+| `TACTUS_IMPORT_WORKER` | Omit or set to `off` to leave import jobs queued. Only `local` enables the [import handlers](#local-imports). |
+| `TACTUS_MONDAY_IMPORT_ORGS` | Comma-separated org UUIDs for the [Monday connector](../../packages/import-monday/README.md). An absent or blank value disables it. This setting alone does not register jobs. |
 
 - It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
 - `notify.deliver_email` reads the [mail settings](../../packages/mail/README.md#environment-variables) when the evaluation gate first permits a send. Missing or invalid settings fail that delivery with `provider_rejected` and code `config`. Captured deliveries need no provider settings.
@@ -119,6 +173,23 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
+
+### Local imports
+
+The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.
+
+Use a dedicated local development process, isolated Postgres and Garage instances, and synthetic data only. Check for pending jobs before opting in. The worker can immediately process previously queued work, including commits and cleanup. **Local storage does not isolate connector traffic.** Connectors use the production [guarded HTTPS client](../../packages/http-guard/README.md) and can reach external services. Use the [worker test](src/worker-imports.test.ts) for an offline exercise with a synthetic ChoirGenius site.
+
+| Input | Required local setting |
+|---|---|
+| Process | Leave `NODE_ENV` unset or set it to `development` or `test`. The worker rejects Cloud Run environments (`K_SERVICE` or `CLOUD_RUN_JOB`) and any `PG*` or `AWS_*` overrides. |
+| `DATABASE_URL`, `DATABASE_URL_WORKER` | Use the [bootstrap URL format](../../packages/db/README.md#database-bootstrap-49) with the corresponding roles above, passwords, literal host `127.0.0.1`, the same port and database, and no query parameters. |
+| `TACTUS_SECRET_STORE`, `TACTUS_SECRETS_DIR`, `TACTUS_SECRETS_KEY` | Share the API's [file store](../../packages/secrets/README.md#file). Set `file`, an absolute path to a private directory (mode 0700, no symlink) and a 32-byte key encoded as base64 or base64url. The worker receives only a reader. |
+| `TACTUS_S3_ENDPOINT`, `TACTUS_S3_REGION` | Use the literal Garage S3 origin `http://127.0.0.1:<port>` and region `garage`. Use the S3 port, typically 3900. |
+| `TACTUS_S3_BUCKET_IMPORTS` | Use the dedicated bucket `tactus-imports`. The [object store](../../packages/object-store/README.md#configuration) also accepts `TACTUS_S3_IMPORTS_BUCKET` with that value. |
+| `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | Use a local Garage key with read/write access to the imports bucket. Supply `GK` followed by 24 lowercase hex digits and a separate 64-digit lowercase hex secret. |
+
+Keep configuration outside the repository. After changing the Monday allowlist, restart both the API and worker. To stop receiving import jobs, restart the worker with `TACTUS_IMPORT_WORKER=off`. Pending jobs remain in the queue.
 
 ### Clock exceptions
 

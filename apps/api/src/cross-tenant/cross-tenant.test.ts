@@ -5,7 +5,8 @@ import {
   createMessageTemplateCommand,
   createReminderRuleCommand,
 } from '@tactus/commands';
-import { reportBody, reminderBody } from './requests.ts';
+import { schema, uuidv7 } from '@tactus/db';
+import { createMemorySecrets } from '@tactus/secrets/testing';
 import {
   generateOrg,
   seedSyntheticOrgs,
@@ -15,33 +16,40 @@ import {
 } from '@tactus/synthetic';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
   ORG_A,
   ORG_B,
   SYNTHETIC_NOW,
   SYNTHETIC_REQUEST_ID,
   withNow,
 } from '@tactus/test-db/fixtures';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { setup, setupWithDb } from '../fixtures/app.ts';
 import { signedIn } from '../fixtures/cross-tenant.ts';
 import { openApiDocument, specOperations } from '../openapi.ts';
 import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
+import { importSourceBody, reportBody, reminderBody } from './requests.ts';
+
+type ImportTable =
+  'importProfile' | 'importSource' | 'importRun' | 'importReviewItem';
+type ExtraTable = ImportTable | 'reportSchedule' | 'reminderRule';
 
 function tenant(
   { orgId, rows }: SeededOrg,
-  scheduleId: string,
-  ruleId: string,
+  extra: ReadonlyMap<ExtraTable, string>,
   templateId: string,
 ): Tenant {
   const org = rows.org[0];
   if (!org) throw new Error('Missing synthetic org');
-  const tokens = new Set([orgId, org.name, org.slug]);
-  const ids = new Map<string, string>();
-  ids.set('reportSchedule', scheduleId);
-  tokens.add(scheduleId);
-  ids.set('reminderRule', ruleId);
-  tokens.add(ruleId);
-  tokens.add(templateId);
+  const tokens = new Set([
+    orgId,
+    org.name,
+    org.slug,
+    ...extra.values(),
+    templateId,
+  ]);
+  const ids = new Map<string, string>(extra);
   for (const [table, records] of Object.entries(rows)) {
     for (const row of records) {
       for (const [key, value] of Object.entries(row)) {
@@ -58,8 +66,12 @@ function tenant(
   return { orgId, ids, tokens, references };
 }
 
-async function seed(freshDb: FreshDb) {
-  const fixture = setupWithDb(freshDb);
+async function seed(freshDb: FreshDb, positiveWrite?: string) {
+  const { writer } = createMemorySecrets();
+  const fixture = setupWithDb(freshDb, undefined, undefined, {
+    notifyMailDomain: 'mail.example.test',
+    secretWriter: writer,
+  });
   const [a, b] = await seedSyntheticOrgs(fixture.pool, [
     generateOrg({
       seed: 'cross-tenant-a',
@@ -77,13 +89,83 @@ async function seed(freshDb: FreshDb) {
   if (!admin?.personId) throw new Error('Missing linked admin');
   // Synthetic contacts deliberately start without a login. Provision only A's admin.
   const db = await freshDb.migrator();
+  // The generator doesn't have import history. Seed an actionable review
+  // in both tenants, except when a successful write needs an idle profile.
+  async function importsFor(org: SeededOrg) {
+    const { orgId, handles, rows } = org;
+    const startedBy = rows.orgPerson.find(
+      (row) => row.id === handles.admin,
+    )?.personId;
+    if (!startedBy) throw new Error('Missing synthetic import admin');
+    const sql = drizzle({ client: db });
+    const ids = new Map<ImportTable, string>();
+    const next = (table: ImportTable) => {
+      const id = uuidv7(fixture.clock);
+      ids.set(table, id);
+      return id;
+    };
+    await asTenant(db, orgId, async () => {
+      const profileId = next('importProfile');
+      await sql
+        .insert(schema.importProfile)
+        .values({ orgId, id: profileId, preset: 'generic' });
+      if (positiveWrite === 'createImportSource') return;
+      const sourceId = next('importSource');
+      const secretRef = await writer.put({
+        orgId,
+        name: 'import-' + sourceId,
+        value: 'synthetic',
+      });
+      await sql.insert(schema.importSource).values({
+        orgId,
+        profileId,
+        id: sourceId,
+        secretRef,
+        ...importSourceBody,
+        connectionStatus: 'untested',
+      });
+      if (
+        positiveWrite === 'updateImportSource' ||
+        positiveWrite === 'deleteImportSource' ||
+        positiveWrite === 'startImportRun'
+      )
+        return;
+      const runId = next('importRun');
+      await sql.insert(schema.importRun).values({
+        orgId,
+        profileId,
+        id: runId,
+        startedBy,
+        startedAt: SYNTHETIC_NOW,
+        status: 'awaiting_review',
+        mode: 'initial',
+        autoCommit: false,
+        counts: { entities: {}, reviews: {} },
+        progress: { phase: 'awaiting_review', done: 0 },
+      });
+      await sql.insert(schema.importReviewItem).values({
+        orgId,
+        runId,
+        id: next('importReviewItem'),
+        kind: 'identity.unmatched',
+        subjectKey: 'synthetic',
+        fingerprint: 'a'.repeat(64),
+        blocking: false,
+        status: 'defaulted',
+        defaultValue: 'create',
+        sortKey: '1',
+        proposal: { displayName: 'Synthetic', emails: [], context: 'source' },
+      });
+    });
+    return ids;
+  }
   await withNow(db, () =>
     db.query(
       'update person set login_email = email, email_verified = true where id = $1',
       [admin.personId],
     ),
   );
-  async function scheduled(org: SeededOrg) {
+  async function seedTenant(org: SeededOrg) {
     const person = org.rows.orgPerson.find(
       (row) => row.id === org.handles.admin,
     );
@@ -122,12 +204,15 @@ async function seed(freshDb: FreshDb) {
       createReminderRuleCommand,
       reminderBody(templateId, person.id, 'Scheduled reminder'),
     );
-    return tenant(org, row.id, rule.id, templateId);
+    const extra = new Map<ExtraTable, string>(await importsFor(org));
+    extra.set('reportSchedule', row.id);
+    extra.set('reminderRule', rule.id);
+    return tenant(org, extra, templateId);
   }
   const env = {
     ...(await signedIn(fixture, admin.personId, db)),
-    a: await scheduled(a),
-    b: await scheduled(b),
+    a: await seedTenant(a),
+    b: await seedTenant(b),
     sensitivePrefix: SYNTHETIC_SENSITIVE_PREFIX,
   };
   return { app: fixture.app, env };
@@ -144,7 +229,7 @@ const operations = [...specOperations(doc)];
 const cases = crossTenantCases(doc, {
   ...registry,
   resources: registry.resources satisfies Readonly<
-    Record<string, SyntheticTableKey | 'reportSchedule' | 'reminderRule'>
+    Record<string, SyntheticTableKey | ExtraTable>
   >,
 });
 const suites = new Set<string>();
@@ -177,7 +262,7 @@ describe('invariant 2: foreign resources are indistinguishable from missing reso
           expect((await runCase(app, item, env)).failures).toEqual([]);
         };
         if (item.variant === 'P' && !['GET', 'HEAD'].includes(item.method)) {
-          dbTest(name, async ({ freshDb }) => check(await seed(freshDb)));
+          dbTest(name, async ({ freshDb }) => check(await seed(freshDb, id)));
         } else {
           baselineTest(name, ({ baseline }) => check(baseline));
         }

@@ -1,6 +1,7 @@
-import { ExternalKey } from '@tactus/domain';
+import { ExternalKey, IsoDate, ProfileFields } from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
+import { ImportError } from '../framework/import-error.ts';
 
 export const PersonCandidate = z.strictObject({
   key: ExternalKey,
@@ -12,6 +13,10 @@ export const PersonCandidate = z.strictObject({
   emails: z.array(z.string()),
   context: z.string().max(200),
   precedence: z.number().int(),
+  /** Contact precedence can differ from the preferred source for names. */
+  emailPrecedence: z.int().optional(),
+  /** On equal contact precedence, prefer a more recent dated row. */
+  contactDate: IsoDate.optional(),
 });
 export type PersonCandidate = z.infer<typeof PersonCandidate>;
 
@@ -20,7 +25,12 @@ export interface IdentityCluster {
   primaryKey: ExternalKey;
   keys: ExternalKey[];
   displayName: string;
+  /** Name on the preferred contact row when it differs from the identity. */
+  contactName?: string;
+  /** Profile-valid addresses in contact order, deduplicated after validation. */
   emails: string[];
+  /** Some addresses are absent from all identity proposals. */
+  needsEmailPreview?: true;
   existingEntityId?: string;
   skipped: boolean;
 }
@@ -37,6 +47,12 @@ export function identityKey(key: ExternalKey): string {
 export function normalizeEmail(raw: string): string | null {
   const address = raw.normalize('NFKC').trim().toLowerCase();
   return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
+}
+
+/** Match keys may fold Unicode into ASCII. Only the source spelling can
+ * establish that an address is usable as a profile contact. */
+export function profileEmail(raw: string) {
+  return ProfileFields.shape.email.safeParse(raw).data;
 }
 
 export function normalizeName(
@@ -89,11 +105,63 @@ export const link = {
     ]),
   }),
   value: choice,
+  valueFor(_fallback: unknown, proposal: unknown) {
+    return z
+      .object({ reason: z.literal('existing_entities') })
+      .safeParse(proposal).success
+      ? z.literal('different')
+      : choice;
+  },
 };
+const partitionValue = z.array(z.array(ExternalKey).min(1)).min(1);
+
+/** Both a submitted choice and a replay must use each current member once. */
+export function partitionMembers<T>(
+  members: readonly T[],
+  keyOf: (member: T) => ExternalKey,
+  answer: ExternalKey[][],
+): T[][] {
+  const remaining = new Map(
+    members.map((member) => [identityKey(keyOf(member)), member]),
+  );
+  if (remaining.size !== members.length)
+    throw new ImportError('unexpected_response');
+  const result = answer.map((part) =>
+    part.map((key) => {
+      const id = identityKey(key);
+      const member = remaining.get(id);
+      if (member === undefined) throw new ImportError('unexpected_response');
+      remaining.delete(id);
+      return member;
+    }),
+  );
+  if (remaining.size) throw new ImportError('unexpected_response');
+  return result;
+}
+
 export const partition = {
   kind: 'identity.partition',
-  proposal: z.strictObject({ members: z.array(side) }),
-  value: z.array(z.array(ExternalKey).min(1)).min(1),
+  proposal: z.strictObject({
+    members: z.array(side),
+    /** Zero-based member positions, without exposing internal entity IDs. */
+    linked: z.array(z.array(z.int().nonnegative()).min(2)).optional(),
+  }),
+  value: partitionValue,
+  sourceIds(value: z.output<typeof partitionValue>) {
+    return value.flatMap((part) => part.map((key) => key.sourceId));
+  },
+  valueFor(defaultValue: unknown) {
+    const expected = partitionValue.safeParse(defaultValue);
+    return partitionValue.refine((answer) => {
+      if (!expected.success) return false;
+      try {
+        partitionMembers(expected.data.flat(), (key) => key, answer);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  },
 };
 export const unmatched = {
   kind: 'identity.unmatched',

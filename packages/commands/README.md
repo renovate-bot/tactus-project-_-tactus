@@ -47,6 +47,8 @@ export const createThing = defineCommand({
 
 It doesn't retry and logs nothing. Callers (the API's `onError`, the worker) log fixed fields.
 
+Workers can pass `{ signal }` as the fifth argument. If the signal aborts during the transaction, the runner revokes the handler's database access and discards its connection. A suspended handler can no longer write when it resumes. The final cancellation check happens immediately before sending `COMMIT`.
+
 ## Errors
 
 Every message is a fixed literal, and no error carries an input value.
@@ -66,6 +68,8 @@ Only `problemDetails` is sent to clients as `details`. It may hold only JSON-val
 ## Read paths: `withReadTransaction(pool, ctx, fn)`
 
 It runs `fn` with a Drizzle database in a `REPEATABLE READ` transaction with the session context set. All reads share one snapshot, so a concurrent cancellation can't leave a rehearsal in the attendance policy's event list while removing its absence points. Pass the full `TimeContext` from the request, or build it with `timeContext(wallClock, null)` for a live command or job. The transaction sets `tactus.now` from `ctx.wallClock`. Under time travel it is also `READ ONLY`.
+
+Workers can pass an abort signal as the fourth argument to interrupt a blocked read and discard its connection.
 
 ## Adding an event type
 
@@ -463,3 +467,21 @@ Both commands return the live `view` alongside the change result and build
 it before commit, even on a no-op. An audience that cannot be evaluated
 rejects the operation with `invalid_audience` and rolls back all changes.
 Only the IDs and preset keys go into the pipeline events.
+
+## Import administration
+
+The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create_source`, `import.update_source`, `import.set_source_secret`, `import.check_source`, `import.delete_source`, `import.start_run`, `import.record_decisions`, `import.reset_decisions`, `import.commit_run` and `import.cancel_run`. Pass the trusted registry from `createImportRegistry` as `CommandContext.imports`. The API stores a fresh secret first and destroys any returned `previousSecretRef` after commit. Never send this internal result to the browser.
+
+When a credential save spans a secret store call, pass the source's connector, configuration and prior reference observed before the call as `expected` to `import.set_source_secret`. The command compares the locked source with that state before attaching a secret or queuing a check. A change of connector, ChoirGenius origin or prior reference returns `invalid_config` (422).
+
+The API passes the observed credential reference, including `null` for an unbound source, as `expectedSecretRef` to `import.delete_source`. A mismatch under the source lock returns `invalid_config` (422). This protects a concurrent save and identifies the secret to check if the API loses the commit acknowledgement.
+
+`import.ensure_profile` rejects preset changes with `run_active` from queueing through commit. Saving the same preset returns the current profile ID without a write or event.
+
+`import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.
+
+Only the matching job purposes can call `import.record_source_check`, `import.mark_fetched`, `import.record_progress`, `import.set_run_status` and `import.record_mapping`. Each `import.commit_batch` requires the dedicated `import.commit` purpose. See the [run lifecycle](../import/README.md#run-lifecycle).
+
+An import review kind may register a Zod `valueSet` for rules involving several items. Recording or resetting decisions checks the whole affected set under the run lock, including default values and earlier accepted decisions. Conflicting season edits return `invalid_value` with the request index and roll back together.
+
+For an existing external fact binding, the [people mapping](../import/README.md#people-structure-and-taxonomy) passes its `existingId` to `recordSectionHistory`, `recordGroupMembershipHistory` or `recordPositionHolderHistory`. Only `import.commit` may correct that row. The operation checks the tenant, person and target, skips an identical range and replaces a changed range by deleting and calling `openFact` with the same ID. New records still generate their own IDs.

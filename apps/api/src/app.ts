@@ -70,6 +70,7 @@ import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
 import { registerRehearsalDebrief } from './routes/rehearsal-debrief.ts';
 import { productReports } from './reports.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
+import { registerImports } from './routes/imports.ts';
 import { orgContext } from './org.ts';
 import { getHealth, registerHealth } from './routes/health.ts';
 
@@ -213,6 +214,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerRehearsalDebrief(app);
   registerReminderRules(app);
   registerMessageTemplates(app, deps, secret);
+  registerImports(app, deps.imports, deps.secretWriter);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
   registerDocs(app, () => openApiDocument(app));

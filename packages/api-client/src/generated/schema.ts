@@ -802,6 +802,231 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/imports/profile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the import profile */
+    get: operations['getImportProfile'];
+    /** Create or update the import profile */
+    put: operations['putImportProfile'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/connectors': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List connectors and their org flags */
+    get: operations['listImportConnectors'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List configured sources and connection status */
+    get: operations['listImportSources'];
+    put?: never;
+    /** Configure an import source */
+    post: operations['createImportSource'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/sources/{sourceId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove a source and destroy its credentials */
+    delete: operations['deleteImportSource'];
+    options?: never;
+    head?: never;
+    /** Edit a source label or configuration */
+    patch: operations['updateImportSource'];
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/sources/{sourceId}/credentials': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace write-only credentials and queue a connection check */
+    put: operations['putImportSourceCredentials'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/sources/{sourceId}/check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Queue a connection check */
+    post: operations['checkImportSource'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List import runs, newest first */
+    get: operations['listImportRuns'];
+    put?: never;
+    /** Start an evaluation import */
+    post: operations['startImportRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read progress and counts for one import run */
+    get: operations['getImportRun'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Page through review proposals in import order */
+    get: operations['listImportReviewItems'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a batch of review answers and repeat mapping */
+    post: operations['recordImportDecisions'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions/reset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove saved answers and repeat mapping */
+    post: operations['resetImportDecisions'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/commit': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Commit a reviewed import */
+    post: operations['commitImportRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel an active import before it starts committing */
+    post: operations['cancelImportRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -847,6 +1072,188 @@ export interface components {
       line: number;
       column: number;
       path?: string;
+    };
+    ImportDecisionValue:
+      | components['schemas']['ImportDecisionValue.identity.email_match']
+      | components['schemas']['ImportDecisionValue.identity.shared_email']
+      | components['schemas']['ImportDecisionValue.identity.link']
+      | components['schemas']['ImportDecisionValue.identity.partition']
+      | components['schemas']['ImportDecisionValue.identity.unmatched']
+      | components['schemas']['ImportDecisionValue.structure.season_start']
+      | components['schemas']['ImportDecisionValue.structure.season']
+      | components['schemas']['ImportDecisionValue.structure.ensemble']
+      | components['schemas']['ImportDecisionValue.structure.voice_part']
+      | components['schemas']['ImportDecisionValue.structure.section_disagreement']
+      | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
+      | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
+      | components['schemas']['ImportDecisionValue.taxonomy.monday_flag'];
+    'ImportDecisionValue.identity.email_match': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.email_match';
+      /** @enum {string} */
+      value: 'same' | 'different';
+    };
+    'ImportDecisionValue.identity.shared_email': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.shared_email';
+      /** @enum {string} */
+      value: 'same' | 'different';
+    };
+    'ImportDecisionValue.identity.link': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.link';
+      /** @enum {string} */
+      value: 'same' | 'different';
+    };
+    'ImportDecisionValue.identity.partition': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.partition';
+      value: {
+        /** Format: uuid */
+        sourceId: string;
+        type: string;
+        id: string;
+      }[][];
+    };
+    'ImportDecisionValue.identity.unmatched': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.unmatched';
+      /** @enum {string} */
+      value: 'create' | 'skip';
+    };
+    'ImportDecisionValue.structure.season_start': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season_start';
+      value: {
+        monthDay: string;
+      };
+    };
+    'ImportDecisionValue.structure.season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season';
+      value: {
+        name: string;
+        /** Format: date */
+        startsOn: string;
+        /** Format: date */
+        endsOn: string;
+      };
+    };
+    'ImportDecisionValue.structure.ensemble': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.ensemble';
+      value: {
+        name: string;
+      };
+    };
+    'ImportDecisionValue.structure.voice_part': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.voice_part';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'section';
+            parent?: string;
+            name: string;
+            abbreviation: string;
+            color: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'none';
+          };
+    };
+    'ImportDecisionValue.structure.section_disagreement': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.section_disagreement';
+      /** @enum {string} */
+      value: 'monday' | 'choirgenius';
+    };
+    'ImportDecisionValue.taxonomy.cg_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_label';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
+    };
+    'ImportDecisionValue.taxonomy.cg_subgroup': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_subgroup';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
+    };
+    'ImportDecisionValue.taxonomy.monday_flag': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.monday_flag';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'position';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
     };
     Health: {
       /** @enum {string} */
@@ -2023,6 +2430,534 @@ export interface components {
       };
       /** Format: uuid */
       contextProductionId?: string;
+    };
+    ImportProfile: {
+      /** @enum {string} */
+      preset: 'generic' | 'cantori';
+      /** Format: uuid */
+      id: string;
+    };
+    ImportSource:
+      | components['schemas']['ImportSource.choirgenius']
+      | components['schemas']['ImportSource.monday'];
+    'ImportSource.choirgenius': {
+      /** Format: uuid */
+      id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      connector: 'choirgenius';
+      label: string;
+      config: {
+        baseUrl: string;
+        /** Format: date */
+        historyFrom: string;
+      };
+      hasCredentials: boolean;
+      /** @enum {string} */
+      connectionStatus:
+        'untested' | 'ok' | 'auth_failed' | 'unreachable' | 'error';
+      /** Format: date-time */
+      connectionCheckedAt: string | null;
+      /** Format: date-time */
+      lastFetchedAt: string | null;
+      connectorEnabled: boolean;
+    };
+    'ImportSource.monday': {
+      /** Format: uuid */
+      id: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      connector: 'monday';
+      label: string;
+      config: {
+        workspaceId: string;
+        /** @default ^Roster (\d{4})-(\d{2})$ */
+        rosterBoardPattern: string;
+        /** @default ^Auditions$ */
+        auditionsBoardPattern: string;
+        /** @default {} */
+        columns: {
+          email?: string;
+          voicePart?: string;
+          chorusEmails?: string;
+          socialEmails?: string;
+          sectionLeader?: string;
+          sectionCoordinator?: string;
+          bio?: string;
+          website?: string;
+          heardAbout?: string;
+          inquiryDate?: string;
+          auditionDate?: string;
+          result?: string;
+          notes?: string;
+        };
+      };
+      hasCredentials: boolean;
+      /** @enum {string} */
+      connectionStatus:
+        'untested' | 'ok' | 'auth_failed' | 'unreachable' | 'error';
+      /** Format: date-time */
+      connectionCheckedAt: string | null;
+      /** Format: date-time */
+      lastFetchedAt: string | null;
+      connectorEnabled: boolean;
+    };
+    'CreateImportSource.choirgenius': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      connector: 'choirgenius';
+      label: string;
+      config: {
+        baseUrl: string;
+        /** Format: date */
+        historyFrom: string;
+      };
+    };
+    'CreateImportSource.monday': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      connector: 'monday';
+      label: string;
+      config: {
+        workspaceId: string;
+        /** @default ^Roster (\d{4})-(\d{2})$ */
+        rosterBoardPattern?: string;
+        /** @default ^Auditions$ */
+        auditionsBoardPattern?: string;
+        /** @default {} */
+        columns?: {
+          email?: string;
+          voicePart?: string;
+          chorusEmails?: string;
+          socialEmails?: string;
+          sectionLeader?: string;
+          sectionCoordinator?: string;
+          bio?: string;
+          website?: string;
+          heardAbout?: string;
+          inquiryDate?: string;
+          auditionDate?: string;
+          result?: string;
+          notes?: string;
+        };
+      };
+    };
+    ImportRunSummary: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      status:
+        | 'queued'
+        | 'fetching'
+        | 'mapping'
+        | 'awaiting_review'
+        | 'committing'
+        | 'committed'
+        | 'failed'
+        | 'cancelled';
+      /** @enum {string} */
+      mode: 'initial' | 'replay';
+      autoCommit: boolean;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      finishedAt: string | null;
+      /** @enum {string|null} */
+      errorCode:
+        | 'auth_failed'
+        | 'unreachable'
+        | 'blocked_address'
+        | 'rate_limited'
+        | 'timeout'
+        | 'too_large'
+        | 'unexpected_response'
+        | 'credentials_missing'
+        | 'connector_disabled'
+        | 'cancelled'
+        | 'commit_conflict'
+        | 'internal'
+        | null;
+    };
+    ImportRun: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      status:
+        | 'queued'
+        | 'fetching'
+        | 'mapping'
+        | 'awaiting_review'
+        | 'committing'
+        | 'committed'
+        | 'failed'
+        | 'cancelled';
+      /** @enum {string} */
+      mode: 'initial' | 'replay';
+      autoCommit: boolean;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      finishedAt: string | null;
+      /** @enum {string|null} */
+      errorCode:
+        | 'auth_failed'
+        | 'unreachable'
+        | 'blocked_address'
+        | 'rate_limited'
+        | 'timeout'
+        | 'too_large'
+        | 'unexpected_response'
+        | 'credentials_missing'
+        | 'connector_disabled'
+        | 'cancelled'
+        | 'commit_conflict'
+        | 'internal'
+        | null;
+      progress: {
+        /** @enum {string} */
+        phase:
+          | 'queued'
+          | 'fetching'
+          | 'mapping'
+          | 'awaiting_review'
+          | 'committing'
+          | 'committed'
+          | 'failed'
+          | 'cancelled';
+        /** Format: uuid */
+        sourceId?: string;
+        /** Format: uuid */
+        mappingId?: string;
+        done: number;
+        total?: number;
+      };
+      counts: {
+        entities: {
+          [key: string]: {
+            created: number;
+            updated: number;
+            unchanged: number;
+          };
+        };
+        reviews: {
+          [key: string]: {
+            pending: number;
+            decided: number;
+            defaulted: number;
+          };
+        };
+        dropped?: {
+          [key: string]: number;
+        };
+      };
+    };
+    ReviewItem: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      kind:
+        | 'identity.email_match'
+        | 'identity.shared_email'
+        | 'identity.link'
+        | 'identity.partition'
+        | 'identity.unmatched'
+        | 'structure.season_start'
+        | 'structure.season'
+        | 'people.emails'
+        | 'structure.ensemble'
+        | 'structure.voice_part'
+        | 'structure.section_disagreement'
+        | 'taxonomy.cg_label'
+        | 'taxonomy.cg_subgroup'
+        | 'taxonomy.monday_flag';
+      blocking: boolean;
+      /** @enum {string} */
+      status: 'pending' | 'decided' | 'defaulted';
+      proposal: components['schemas']['ImportReviewProposal'];
+      defaultValue:
+        | components['schemas']['ImportDecisionValue.identity.email_match']
+        | components['schemas']['ImportDecisionValue.identity.shared_email']
+        | components['schemas']['ImportDecisionValue.identity.link']
+        | components['schemas']['ImportDecisionValue.identity.partition']
+        | components['schemas']['ImportDecisionValue.identity.unmatched']
+        | components['schemas']['ImportDecisionValue.structure.season_start']
+        | components['schemas']['ImportDecisionValue.structure.season']
+        | components['schemas']['ImportDecisionValue.structure.ensemble']
+        | components['schemas']['ImportDecisionValue.structure.voice_part']
+        | components['schemas']['ImportDecisionValue.structure.section_disagreement']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
+        | components['schemas']['ImportDecisionValue.taxonomy.monday_flag']
+        | components['schemas']['ImportReviewDefault.people.emails'];
+      decidedValue?: components['schemas']['ImportDecisionValue'];
+      changedSinceDecision: boolean;
+    };
+    ImportReviewProposal:
+      | components['schemas']['ImportReviewProposal.identity.email_match']
+      | components['schemas']['ImportReviewProposal.identity.shared_email']
+      | components['schemas']['ImportReviewProposal.identity.link']
+      | components['schemas']['ImportReviewProposal.identity.partition']
+      | components['schemas']['ImportReviewProposal.identity.unmatched']
+      | components['schemas']['ImportReviewProposal.structure.season_start']
+      | components['schemas']['ImportReviewProposal.structure.season']
+      | components['schemas']['ImportReviewProposal.people.emails']
+      | components['schemas']['ImportReviewProposal.structure.ensemble']
+      | components['schemas']['ImportReviewProposal.structure.voice_part']
+      | components['schemas']['ImportReviewProposal.structure.section_disagreement']
+      | components['schemas']['ImportReviewProposal.taxonomy.cg_label']
+      | components['schemas']['ImportReviewProposal.taxonomy.cg_subgroup']
+      | components['schemas']['ImportReviewProposal.taxonomy.monday_flag'];
+    'ImportReviewProposal.identity.email_match': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.email_match';
+      value: {
+        left: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+        right: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+      };
+    };
+    'ImportReviewProposal.identity.shared_email': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.shared_email';
+      value: {
+        left: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+        right: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+      };
+    };
+    'ImportReviewProposal.identity.link': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.link';
+      value: {
+        left: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+        right: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        };
+        /** @enum {string} */
+        reason:
+          'name' | 'partial_name' | 'name_email_mismatch' | 'existing_entities';
+      };
+    };
+    'ImportReviewProposal.identity.partition': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.partition';
+      value: {
+        members: {
+          displayName: string;
+          emails: string[];
+          context: string;
+        }[];
+        linked?: number[][];
+      };
+    };
+    'ImportReviewProposal.identity.unmatched': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'identity.unmatched';
+      value: {
+        displayName: string;
+        emails: string[];
+        context: string;
+      };
+    };
+    'ImportReviewProposal.structure.season_start': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season_start';
+      value: {
+        monthDay: string;
+      };
+    };
+    'ImportReviewProposal.structure.season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season';
+      value: {
+        name: string;
+        /** Format: date */
+        startsOn: string;
+        /** Format: date */
+        endsOn: string;
+      };
+    };
+    'ImportReviewProposal.people.emails': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'people.emails';
+      value: {
+        displayName: string;
+        emails: string[];
+      };
+    };
+    'ImportReviewProposal.structure.ensemble': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.ensemble';
+      value: {
+        name: string;
+      };
+    };
+    'ImportReviewProposal.structure.voice_part': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.voice_part';
+      value: {
+        label: string;
+        color: string | null;
+        conflictingEdit?: {
+          /** @enum {string} */
+          action: 'section';
+          parent?: string;
+          name: string;
+          abbreviation: string;
+          color: string;
+        };
+        conflictingParent?: string;
+        conflictingParts?: string[];
+      };
+    };
+    'ImportReviewProposal.structure.section_disagreement': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.section_disagreement';
+      value: {
+        displayName: string;
+        monday: string;
+        choirgenius: string;
+        season: string;
+      };
+    };
+    'ImportReviewProposal.taxonomy.cg_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_label';
+      value: {
+        name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewProposal.taxonomy.cg_subgroup': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_subgroup';
+      value: {
+        name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewProposal.taxonomy.monday_flag': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.monday_flag';
+      value: {
+        /** @enum {string} */
+        flag:
+          | 'chorusEmails'
+          | 'socialEmails'
+          | 'sectionLeader'
+          | 'sectionCoordinator';
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewDefault.people.emails': {
+      /** @enum {string} */
+      kind: 'people.emails';
+      /** @enum {string} */
+      value: 'first';
     };
   };
   responses: never;
@@ -4859,6 +5794,857 @@ export interface operations {
         content: {
           'application/problem+json': components['schemas']['Problem'];
         };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getImportProfile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Import profile. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportProfile'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  putImportProfile: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string} */
+          preset: 'generic' | 'cantori';
+        };
+      };
+    };
+    responses: {
+      /** @description Saved profile. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportProfile'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listImportConnectors: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Import connectors. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: {
+              /** @enum {string} */
+              connector: 'choirgenius' | 'monday';
+              enabled: boolean;
+            }[];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listImportSources: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Sources without credentials or references. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ImportSource'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createImportSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json':
+          | components['schemas']['CreateImportSource.choirgenius']
+          | components['schemas']['CreateImportSource.monday'];
+      };
+    };
+    responses: {
+      /** @description Created source. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportSource'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteImportSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        sourceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Source removed. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateImportSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        sourceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          label?: string;
+          config?:
+            | {
+                baseUrl: string;
+                /** Format: date */
+                historyFrom: string;
+              }
+            | {
+                workspaceId: string;
+                /** @default ^Roster (\d{4})-(\d{2})$ */
+                rosterBoardPattern?: string;
+                /** @default ^Auditions$ */
+                auditionsBoardPattern?: string;
+                /** @default {} */
+                columns?: {
+                  email?: string;
+                  voicePart?: string;
+                  chorusEmails?: string;
+                  socialEmails?: string;
+                  sectionLeader?: string;
+                  sectionCoordinator?: string;
+                  bio?: string;
+                  website?: string;
+                  heardAbout?: string;
+                  inquiryDate?: string;
+                  auditionDate?: string;
+                  result?: string;
+                  notes?: string;
+                };
+              };
+        };
+      };
+    };
+    responses: {
+      /** @description Updated source. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportSource'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  putImportSourceCredentials: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        sourceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json':
+          | {
+              /** Format: password */
+              username: string;
+              /** Format: password */
+              password: string;
+            }
+          | {
+              /** Format: password */
+              token: string;
+            };
+      };
+    };
+    responses: {
+      /** @description Credentials replaced. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  checkImportSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        sourceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listImportRuns: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Run history. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ImportRunSummary'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  startImportRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string} */
+          mode: 'initial' | 'replay';
+          autoCommit: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Created run. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportRun'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getImportRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Poll every two seconds during an active run. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportRun'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listImportReviewItems: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+        kind?:
+          | 'identity.email_match'
+          | 'identity.shared_email'
+          | 'identity.link'
+          | 'identity.partition'
+          | 'identity.unmatched'
+          | 'structure.season_start'
+          | 'structure.season'
+          | 'people.emails'
+          | 'structure.ensemble'
+          | 'structure.voice_part'
+          | 'structure.section_disagreement'
+          | 'taxonomy.cg_label'
+          | 'taxonomy.cg_subgroup'
+          | 'taxonomy.monday_flag';
+        status?: 'pending' | 'decided' | 'defaulted';
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Proposals and matching saved answers. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReviewItem'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  recordImportDecisions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          decisions: {
+            /** Format: uuid */
+            reviewItemId: string;
+            value: components['schemas']['ImportDecisionValue'];
+          }[];
+        };
+      };
+    };
+    responses: {
+      /** @description Accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  resetImportDecisions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          reviewItemIds: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description Accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  commitImportRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  cancelImportRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Client error */
       '4XX': {

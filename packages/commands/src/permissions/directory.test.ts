@@ -155,6 +155,19 @@ test('every product command has its expected capability and target or an explici
     });
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
+  const importAdmins = [
+    'ensure_profile',
+    'create_source',
+    'update_source',
+    'set_source_secret',
+    'delete_source',
+    'check_source',
+    'start_run',
+    'record_decisions',
+    'reset_decisions',
+    'commit_run',
+    'cancel_run',
+  ].map((name) => 'import.' + name);
   const reportConfiguration = [
     'evaluation.replay_scheduled_run',
     'report_schedule.create',
@@ -163,7 +176,7 @@ test('every product command has its expected capability and target or an explici
     'pipeline.install_presets',
     'pipeline.set_sections',
   ];
-  for (const type of reportConfiguration)
+  for (const type of [...importAdmins, ...reportConfiguration])
     expect(registered(type), type).toMatchObject({
       authorize: administerOrg,
       scope: 'org',
@@ -199,6 +212,14 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const systemOnly = {
+    'import.set_run_status': [
+      'job.import.fetch',
+      'job.import.map',
+      'job.import.commit',
+    ],
+    'import.record_progress': ['job.import.fetch'],
+    'import.mark_fetched': ['job.import.fetch'],
+    'import.record_source_check': ['job.import.check_source'],
     'notify.fan_out_ticks': ['job.notify.tick'],
     'reminder_rule.run': ['job.notify.org_tick'],
     'reminder_rule.record_failure': ['job.notify.org_tick'],
@@ -227,6 +248,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(affected(tenor)),
       ...Object.keys(participationCases),
       ...accountPolicies,
+      ...importAdmins,
       ...templates,
       ...reportConfiguration,
       ...anonymousPlatform,

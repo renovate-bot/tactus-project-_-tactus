@@ -9,7 +9,7 @@ import {
   type CommitBatchResult,
   type CompiledImportWrite,
 } from '@tactus/commands';
-import { schema } from '@tactus/db';
+import { schema, type DbExecutor } from '@tactus/db';
 import { ImportRunCounts, type ImportEntityCounts } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 import { canonicalJson } from './canonical.ts';
@@ -41,10 +41,10 @@ async function checkStoredReview(
   deps: CommitDeps,
   ctx: CommandContext,
   plan: MappingResult,
-): Promise<ImportRunCounts['reviews']> {
+): Promise<ImportRunCounts> {
   const { orgId, runId } = plan;
 
-  return withReadTransaction(deps.pool, ctx, async (db) => {
+  async function check(db: DbExecutor) {
     const [run] = await db
       .select({ counts: importRun.counts, profileId: importRun.profileId })
       .from(importRun)
@@ -106,8 +106,9 @@ async function checkStoredReview(
         .where(and(eq(r.orgId, orgId), eq(r.runId, runId)));
       if (reviewRevision(items, decisions) !== plan.reviewRevision) conflict();
     }
-    return counts.data.reviews;
-  });
+    return counts.data;
+  }
+  return withReadTransaction(deps.pool, ctx, check, deps.signal);
 }
 
 function accumulate(
@@ -171,7 +172,7 @@ export async function commitPlan(
 
     // This also covers empty plans. Each nonempty batch independently
     // locks the run and rechecks pending items and evaluation status.
-    const reviews = await checkStoredReview(deps, ctx, plan);
+    const stored = await checkStoredReview(deps, ctx, plan);
     const guard = new MappingGuard(
       (items, decisions) =>
         reviewRevision(items, decisions) === plan.reviewRevision,
@@ -192,18 +193,24 @@ export async function commitPlan(
         writes.push(compile(write.stage, write));
       }
 
-      const result = await runCommand(deps.pool, ctx, commitBatchCommand, {
-        runId,
-        guard,
-        writes,
-      });
+      const result = await runCommand(
+        deps.pool,
+        ctx,
+        commitBatchCommand,
+        {
+          runId,
+          guard,
+          writes,
+        },
+        { signal: deps.signal },
+      );
 
       accumulate(totals, result);
     }
 
     const counts = ImportRunCounts.safeParse({
+      ...stored,
       entities: Object.fromEntries(totals),
-      reviews,
     });
 
     if (!counts.success) conflict();

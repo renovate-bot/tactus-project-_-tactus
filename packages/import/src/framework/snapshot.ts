@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { isProxy, isUint8Array } from 'node:util/types';
 import { createGunzip, createGzip, type Gzip } from 'node:zlib';
@@ -30,7 +31,7 @@ export interface SnapshotReader {
   ): AsyncIterable<z.output<R[K]>>;
 }
 
-interface SnapshotStore {
+export interface SnapshotStore {
   writer<R extends RecordSchemas>(
     sourceId: string,
     schemas: R,
@@ -96,9 +97,14 @@ function entriesFor(
   prefix: string,
   sourceId: string,
   schemas: RecordSchemas,
+  uploadId?: string,
 ): Map<string, Entry> {
   try {
-    const sourcePrefix = `${prefix}${checkedId(sourceId)}/`;
+    const sourcePrefix =
+      prefix +
+      checkedId(sourceId) +
+      '/' +
+      (uploadId === undefined ? '' : checkedId(uploadId) + '/');
     validatePrefix(sourcePrefix);
 
     const entries = new Map<string, Entry>();
@@ -292,6 +298,7 @@ async function* gzipBytes(gzip: Gzip): Bytes {
 function createWriter<R extends RecordSchemas>(
   store: ObjectStore,
   entries: Map<string, Entry>,
+  isolated: boolean,
 ): SnapshotWriter<R> & {
   abort(): Promise<void>;
   close(): Promise<{ counts: Record<string, number> }>;
@@ -332,6 +339,22 @@ function createWriter<R extends RecordSchemas>(
       // Observe every upload rejection immediately, even if the connector
       // has not called close() yet.
       fail(storageCode(error));
+    } finally {
+      // An adapter may finish after timeout and even after run cleanup.
+      // Its acknowledgement might also be lost, so cover rejected puts too.
+      if (isolated && cancellation.signal.aborted) {
+        // Retry this attempt's key only. A retry of the job may already
+        // have published its own files under the same source prefix.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (attempt) await delay(50 * 2 ** (attempt - 1));
+          try {
+            await store.delete(key);
+            break;
+          } catch {
+            fail('internal');
+          }
+        }
+      }
     }
   }
 
@@ -458,7 +481,7 @@ function createWriter<R extends RecordSchemas>(
     },
 
     async abort() {
-      // The run owner deletes the prefix after all source writers settle.
+      // Attempt-scoped uploads also remove their own late completions.
       fail('cancelled');
       // ObjectStore.put has no cancellation option. A stalled consumer
       // must not keep the producer blocked. Destroying the stream prevents
@@ -566,6 +589,7 @@ export function createSnapshotStore(
   store: ObjectStore,
   orgId: string,
   runId: string,
+  uploads?: ReadonlyMap<string, string | undefined>,
 ): SnapshotStore {
   const prefix = runPrefix(orgId, runId);
 
@@ -575,7 +599,12 @@ export function createSnapshotStore(
       schemas: R,
       kind: K,
     ): AsyncIterable<z.output<R[K]>> {
-      const entries = entriesFor(prefix, sourceId, schemas);
+      const entries = entriesFor(
+        prefix,
+        sourceId,
+        schemas,
+        uploads?.get(sourceId),
+      );
       const entry = entryFor(entries, kind);
 
       const schema = schemas[kind];
@@ -613,7 +642,12 @@ export function createSnapshotStore(
 
   return {
     writer<R extends RecordSchemas>(sourceId: string, schemas: R) {
-      return createWriter<R>(store, entriesFor(prefix, sourceId, schemas));
+      const uploadId = uploads?.get(sourceId);
+      return createWriter<R>(
+        store,
+        entriesFor(prefix, sourceId, schemas, uploadId),
+        uploadId !== undefined,
+      );
     },
 
     reader,
