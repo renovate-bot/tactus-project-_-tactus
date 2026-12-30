@@ -1,3 +1,7 @@
+import {
+  importSectionParents as parents,
+  importParentColor as parentColor,
+} from '@tactus/domain/import-wizard';
 import type { InstantRange } from '@tactus/db';
 import {
   ChoirGeniusRecords,
@@ -23,22 +27,6 @@ import {
   type SectionChoice,
 } from './reviews.ts';
 import type { MappedSeason, SeasonCalendar } from './seasons.ts';
-
-const parents = ['Soprano', 'Alto', 'Tenor', 'Bass'];
-const palette = [
-  '#b03a5b',
-  '#8e5bb5',
-  '#2f7ea8',
-  '#3d8b5f',
-  '#b35d18',
-  '#6d659f',
-  '#287375',
-  '#876334',
-];
-function parentColor(parent: string, index: number) {
-  const canonical = parents.indexOf(parent);
-  return required(palette[canonical >= 0 ? canonical : index % palette.length]);
-}
 
 function parseLabel(label: string, color: string | null) {
   const match =
@@ -120,7 +108,10 @@ async function voices(
         add(monday.id, 'monday.voice_part', label, color, startsOn);
     }
     for (const person of people) {
-      for (const { voicePart: voice } of person.roster) {
+      for (const { voicePart: voice } of [
+        ...person.roster,
+        ...person.auditions,
+      ]) {
         if (voice) add(monday.id, 'monday.voice_part', voice.label);
       }
     }

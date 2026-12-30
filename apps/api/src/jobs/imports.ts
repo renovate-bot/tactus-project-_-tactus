@@ -2,11 +2,7 @@
 import { access, constants, lstat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { createGuardedClient } from '@tactus/http-guard';
-import {
-  choirGeniusConnector,
-  peopleStages,
-  peopleWriters,
-} from '@tactus/import';
+import { choirGeniusConnector, importMapping } from '@tactus/import';
 import {
   createImportWorker,
   type ImportWorkerOptions,
@@ -29,8 +25,8 @@ export function createWorkerImports(
 ) {
   return createImportWorker({
     ...options,
-    stages: options.stages ?? peopleStages,
-    writers: options.writers ?? peopleWriters,
+    stages: options.stages ?? importMapping.stages,
+    writers: options.writers ?? importMapping.writers,
     connectors: [choirGeniusConnector, mondayConnector],
     flags,
   });

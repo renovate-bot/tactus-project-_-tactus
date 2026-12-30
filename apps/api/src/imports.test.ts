@@ -8,6 +8,7 @@ import {
   ImportCredentials,
   MondayConfig,
 } from '@tactus/domain';
+import { identityStage } from '@tactus/import';
 import {
   defaultImportRegistration,
   importFlagsFromEnv,
@@ -200,26 +201,56 @@ async function fixture(
 test('production and fixture contracts expose only their registered review kinds and write-only credentials', () => {
   const doc = openApiDocument(setup().app);
   expect(JSON.stringify(doc)).not.toMatch(/fake\.|secret[Rr]ef|secret_ref/);
+  const kinds = defaultImportRegistration().stages.flatMap((s) => s.kinds);
+  expect(kinds.map((k) => k.kind)).toEqual(
+    expect.arrayContaining([
+      'identity.unmatched',
+      'structure.season',
+      'taxonomy.monday_flag',
+      'schedule.event_type',
+      'schedule.production',
+      'schedule.weight_rules',
+      'rosters.status_label',
+      'rosters.partial_override',
+      'rsvp.values',
+      'attendance.unresolved_row',
+      'attendance.values',
+      'auditions.result_label',
+      'auditions.group_season',
+      'auditions.custom_fields',
+    ]),
+  );
   for (const key of ['ImportReviewProposal', 'ImportDecisionValue']) {
-    expect(doc.components?.schemas?.[key]).toMatchObject({
-      discriminator: {
-        propertyName: 'kind',
-        mapping: {
-          'identity.unmatched':
-            '#/components/schemas/' + key + '.identity.unmatched',
-          'structure.season':
-            '#/components/schemas/' + key + '.structure.season',
-          'taxonomy.monday_flag':
-            '#/components/schemas/' + key + '.taxonomy.monday_flag',
-        },
-      },
+    const included = kinds.filter(
+      (k) => key === 'ImportReviewProposal' || !k.readOnly,
+    );
+    const mapping = Object.fromEntries(
+      included.map(({ kind }) => [
+        kind,
+        '#/components/schemas/' + key + '.' + kind,
+      ]),
+    );
+    const union = doc.components?.schemas?.[key];
+    expect(union).toHaveProperty('discriminator', {
+      propertyName: 'kind',
+      mapping,
     });
-    expect(doc.components?.schemas?.[key]).toHaveProperty('oneOf');
+    expect(union).toHaveProperty(
+      'oneOf',
+      Object.values(mapping).map(($ref) => ({ $ref })),
+    );
   }
   type EmailPreview = { kind: 'people.emails' };
+  type Review = components['schemas']['ReviewItem'];
+  type Decision = components['schemas']['ImportDecisionValue'];
   expectTypeOf<
-    Extract<components['schemas']['ImportDecisionValue'], EmailPreview>
-  >().toBeNever();
+    Exclude<Review['proposal']['kind'], Decision['kind']>
+  >().toEqualTypeOf<
+    'people.emails' | 'schedule.unplaced_events' | 'attendance.skipped'
+  >();
+  expectTypeOf<Review['defaultValue']['kind']>().toEqualTypeOf<
+    Review['proposal']['kind']
+  >();
   expectTypeOf<
     Extract<components['schemas']['ReviewItem']['defaultValue'], EmailPreview>
   >().toEqualTypeOf<{ kind: 'people.emails'; value: 'first' }>();
@@ -247,7 +278,7 @@ test('production and fixture contracts expose only their registered review kinds
 });
 
 dbTest(
-  'all 17 import operations enforce sessions, live admin grants and time travel',
+  'all 18 import operations enforce sessions, live admin grants and time travel',
   async ({ freshDb }) => {
     const { app, admin, store, send, createSource, save, start } =
       await fixture(freshDb);
@@ -258,7 +289,7 @@ dbTest(
     const routes = [...specOperations(openApiDocument(app))].filter(
       ({ path }) => path.startsWith(prefix),
     );
-    expect(routes).toHaveLength(17);
+    expect(routes).toHaveLength(18);
     for (const { method, path, op } of routes) {
       expect(op.tags).toEqual(['imports']);
       const url = path
@@ -341,7 +372,7 @@ function queueDrainer(
 }
 
 dbTest(
-  'the default API and worker share review kinds and validate season edits together',
+  'the default worker previews the full CG mapping and the API validates read-only counts and season edits',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
     const schedule = renderChoirGeniusSchedule(
@@ -368,7 +399,49 @@ dbTest(
     expect(preview.status).toBe('awaiting_review');
     expect(preview.counts.planned?.org_person).toBeGreaterThan(0);
     expect(preview.counts.planned?.ensemble).toBe(1);
+    for (const entity of [
+      'event_type',
+      'production',
+      'event',
+      'attendance',
+      'rsvp',
+    ])
+      expect(preview.counts.planned?.[entity], entity).toBeGreaterThan(0);
     expect(preview.counts.dropped?.['choirgenius.role']).toBeGreaterThan(0);
+    const decisions = run + '/decisions';
+    const byKind = async (
+      kind: components['schemas']['ReviewItem']['kind'],
+    ) => {
+      const { items } = await f.send<{
+        items: components['schemas']['ReviewItem'][];
+      }>(run + '/review-items?kind=' + kind);
+      return items;
+    };
+    for (const kind of [
+      'schedule.unplaced_events',
+      'attendance.skipped',
+    ] as const) {
+      const [summary] = await byKind(kind);
+      if (!summary) throw new Error('Missing synthetic summary');
+      expect(summary).toMatchObject({
+        blocking: false,
+        status: 'defaulted',
+        proposal: { kind },
+        defaultValue: { kind },
+      });
+      expect(
+        await f.send(
+          decisions,
+          'POST',
+          {
+            decisions: [
+              { reviewItemId: summary.id, value: summary.defaultValue },
+            ],
+          },
+          422,
+        ),
+      ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
+    }
     const kind = 'structure.season';
     const seasons = run + '/review-items?kind=' + kind;
     const page = await f.send<{ items: components['schemas']['ReviewItem'][] }>(
@@ -383,11 +456,31 @@ dbTest(
       reviewItemId: first.id,
       value: { kind, value: { ...earlier, name: later.name } },
     };
-    const decisions = run + '/decisions';
     expect(
       await f.send(decisions, 'POST', { decisions: [change] }, 422),
     ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
     expect(await f.send(seasons)).toEqual(page);
+    const [production] = await byKind('schedule.production');
+    if (
+      production?.defaultValue.kind !== 'schedule.production' ||
+      production.proposal.kind !== 'schedule.production'
+    )
+      throw new Error('Missing synthetic production');
+    const proposal = production.proposal.value;
+    expect(proposal.source).toBe('choirgenius');
+    expect(proposal.season).toBeTypeOf('string');
+    const firstEvent = proposal.events?.[0];
+    expect(z.iso.date().safeParse(firstEvent?.date).success).toBe(true);
+    expect(firstEvent?.title).toBeTypeOf('string');
+    expect(firstEvent?.type).toBeTypeOf('string');
+    expect(firstEvent?.weight).toMatch(/^\d+\.\d{2}$/u);
+    const exclude = {
+      reviewItemId: production.id,
+      value: {
+        kind: 'schedule.production',
+        value: { ...production.defaultValue.value, include: false },
+      } satisfies components['schemas']['ImportDecisionValue'],
+    };
     // Neither rename is valid in isolation. The swap is valid as a batch.
     await f.send(
       decisions,
@@ -399,17 +492,273 @@ dbTest(
             reviewItemId: second.id,
             value: { kind, value: { ...later, name: earlier.name } },
           },
+          exclude,
         ],
       },
       202,
     );
     await drain();
+    const remapped = await f.send<components['schemas']['ImportRun']>(run);
+    expect(remapped.status).toBe('awaiting_review');
+    expect(remapped.counts.planned?.production ?? 0).toBe(
+      (preview.counts.planned?.production ?? 0) - 1,
+    );
+    expect(
+      (await byKind('schedule.production')).find((r) => r.id === production.id),
+    ).toMatchObject({
+      proposal: { value: { events: [] } },
+      decidedValue: exclude.value,
+    });
     expect(await f.send(seasons + '&status=decided')).toMatchObject({
       items: [
         { decidedValue: change.value },
         { decidedValue: { kind, value: { name: earlier.name } } },
       ],
     });
+  },
+);
+
+dbTest(
+  'identity picker pages stay private and accept only current, noncyclic links through a remap',
+  async ({ freshDb }) => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const people = Array.from({ length: 201 }, (_, index) => ({
+      id: String(index),
+      name: index ? 'Example Singer' + String(index) : hostile,
+      email: 'singer' + String(index) + '@example.test',
+    }));
+    const fake = fakeJobConnector({ password, data: { people, things: [] } });
+    const registration = {
+      ...imports,
+      connectors: [
+        {
+          ...fake,
+          configSchema: ChoirGeniusConfig,
+          credentialsSchema: ChoirGeniusCredentials,
+        },
+      ],
+      stages: [
+        identityStage([
+          {
+            sourceKind: 'choirgenius',
+            recordKind: 'choirgenius.person',
+            toCandidate(record, source) {
+              const row = fake.records['choirgenius.person'].parse(record);
+              return {
+                key: { sourceId: source.id, type: 'cg.account', id: row.id },
+                displayName: row.name,
+                emails: [row.email],
+                context: 'Synthetic',
+                precedence: 1,
+              };
+            },
+          },
+        ]),
+      ],
+    };
+    const f = await fixture(freshDb, registration);
+    const drain = queueDrainer(
+      freshDb,
+      f,
+      createImportWorker({
+        ...registration,
+        pool: f.pool,
+        clock: f.clock,
+        logger: f.logger,
+        secrets: f.secrets.reader,
+        objects: createMemoryObjectStore(),
+        writers: [],
+        http: () => ({
+          fetch: () => Promise.reject(new Error('Unexpected network call')),
+        }),
+      }),
+    );
+    await f.save(await f.createSource());
+    const run = 'runs/' + (await f.start()).id;
+    await drain();
+    type Cluster = components['schemas']['ImportReviewCluster'];
+    type Page = { items: Cluster[]; nextCursor: string | null };
+    const path = run + '/review-clusters';
+    await f.send(path + '?limit=201', 'GET', undefined, 422);
+    await f.send(path + '?cursor=' + VALID_ID, 'GET', undefined, 404);
+    const page = await f.send<Page>(path + '?limit=200');
+    expect(page.items).toHaveLength(200);
+    expect(page.nextCursor).toBe(page.items.at(-1)?.id);
+    const rest = await f.send<Page>(
+      path + '?cursor=' + String(page.nextCursor),
+    );
+    expect(rest.items).toHaveLength(1);
+    expect(rest.nextCursor).toBeNull();
+    const clusters = [...page.items, ...rest.items];
+    expect(new Set(clusters.map((c) => c.id)).size).toBe(201);
+    const show = async (path: string) => {
+      const read = (query: string) =>
+        f.send<{
+          items: components['schemas']['ReviewItem'][];
+          nextCursor: string | null;
+        }>(path + '/review-items?limit=200' + query);
+      const first = await read('');
+      return first.nextCursor
+        ? [...first.items, ...(await read('&cursor=' + first.nextCursor)).items]
+        : first.items;
+    };
+    const reviews = await show(run);
+    expect(reviews).toHaveLength(201);
+    expectNoCanaries([clusters, reviews], [importSourceBody.config.baseUrl]);
+    const byKey = (id: string) => {
+      const target = clusters.find((c) => c.clusterKey.id === id);
+      const review = reviews.find(
+        (item) =>
+          item.proposal.kind === 'identity.unmatched' &&
+          item.proposal.value.clusterKey?.id === id,
+      );
+      if (!target || !review) throw new Error('Missing synthetic identity');
+      return { ...target, reviewItemId: review.id };
+    };
+    const a = byKey('0'),
+      b = byKey('1'),
+      c = byKey('2');
+    expect(a.displayName).toBe(hostile);
+    const link = (source: typeof a, target: Cluster) => ({
+      reviewItemId: source.reviewItemId,
+      value: {
+        kind: 'identity.unmatched',
+        value: {
+          action: 'link',
+          clusterKey: target.clusterKey,
+          clusterRevision: target.clusterRevision,
+        },
+      } satisfies components['schemas']['ImportDecisionValue'],
+    });
+    const submit = (decisions: unknown[], status: number) =>
+      f.send(run + '/decisions', 'POST', { decisions }, status);
+    const ab = link(a, b);
+    const skip = {
+      reviewItemId: b.reviewItemId,
+      value: { kind: 'identity.unmatched', value: 'skip' },
+    };
+    for (const invalid of [
+      [link(a, a)],
+      [ab, ab],
+      [ab, link(b, a)],
+      [ab, link(b, c)],
+      [ab, skip],
+    ]) {
+      expect(await submit(invalid, 422)).toMatchObject({
+        code: 'invalid_value',
+        details: { index: invalid.length - 1 },
+      });
+    }
+    await submit([{ ...ab, reviewItemId: a.id }], 404);
+    await f.send(
+      run + '/decisions/reset',
+      'POST',
+      { reviewItemIds: [a.id] },
+      404,
+    );
+    await submit([link(a, { ...b, clusterRevision: c.clusterRevision })], 404);
+    await submit(
+      [link(a, { ...b, clusterKey: { ...b.clusterKey, sourceId: VALID_ID } })],
+      404,
+    );
+    expect(await show(run)).toEqual(reviews);
+    await submit([ab], 202);
+    await drain();
+    const updated = await f.send<Page>(path + '?limit=200');
+    expect(updated.items).toHaveLength(200);
+    expect(updated.items.some((r) => r.id === a.id)).toBe(false);
+    expect(updated.items.find((r) => r.id === b.id)).toEqual(
+      clusters.find((r) => r.id === b.id),
+    );
+    expect(
+      (await f.send<components['schemas']['ImportRun']>(run)).counts.reviews,
+    ).toEqual({
+      'identity.unmatched': { pending: 0, decided: 1, defaulted: 200 },
+    });
+    const audit = schema.auditLog;
+    const changes = (id: string) =>
+      f.tenant(() =>
+        f.sql
+          .select({ op: audit.op })
+          .from(audit)
+          .where(
+            and(
+              eq(audit.orgId, ORG_A),
+              eq(audit.tableName, 'import_review_cluster'),
+              eq(audit.rowId, id),
+            ),
+          )
+          .orderBy(audit.op),
+      );
+    expect(await changes(a.id)).toEqual([{ op: 'delete' }, { op: 'insert' }]);
+    expect(await changes(b.id)).toEqual([{ op: 'insert' }]);
+    expect(
+      (await show(run)).find((r) => r.id === a.reviewItemId),
+    ).toMatchObject({
+      status: 'decided',
+      decidedValue: ab.value,
+    });
+    await submit([skip], 422);
+    await f.send(
+      run + '/decisions/reset',
+      'POST',
+      { reviewItemIds: [a.reviewItemId] },
+      202,
+    );
+    await drain();
+    expect(await show(run)).toEqual(reviews);
+    await submit([ab], 202);
+    await drain();
+    await f.send(run + '/cancel', 'POST', undefined, 202);
+    await drain();
+    const changed = people[1];
+    if (!changed) throw new Error('Missing synthetic record');
+    changed.name = 'Different Target';
+    const next = 'runs/' + (await f.start()).id;
+    await drain();
+    const pending = (await show(next)).find((r) => r.status === 'pending');
+    expect(pending).toMatchObject({
+      kind: 'identity.unmatched',
+      blocking: true,
+      proposal: { value: { displayName: hostile, conflict: true } },
+    });
+    await f.send(
+      next + '/review-clusters?cursor=' + b.id,
+      'GET',
+      undefined,
+      404,
+    );
+    await f.send(
+      next + '/decisions',
+      'POST',
+      { decisions: [{ ...ab, reviewItemId: pending?.id }] },
+      404,
+    );
+    // A corrupt stored projection must fail closed without disclosing its contents.
+    const table = schema.importReviewCluster;
+    const invalid = {
+      clusterKey: b.clusterKey,
+      displayName: b.displayName,
+      emails: b.emails,
+      context: b.context,
+      notes: password,
+    };
+    await f.tenant(() =>
+      f.sql
+        .update(table)
+        .set({ preview: invalid })
+        .where(
+          and(
+            eq(table.orgId, ORG_A),
+            eq(table.runId, run.slice('runs/'.length)),
+          ),
+        ),
+    );
+    await f.send(path + '?limit=200', 'GET', undefined, 500);
+    expectNoCanaries(
+      [f.logs.text(), f.errors],
+      [hostile, b.displayName, b.emails[0] ?? 'missing@example.test'],
+    );
   },
 );
 
@@ -503,7 +852,9 @@ dbTest(
     await drain();
     await preview(2);
     type Item = { id: string; kind: string; status: string };
-    const { items } = await send<{ items: Item[] }>(review);
+    type Page = { items: Item[]; reviewRevision: string };
+    const { items, reviewRevision } = await send<Page>(review);
+    expect(z.uuidv7().parse(reviewRevision)).not.toBe(started.id);
     expect(items).toMatchObject([
       { kind: 'fake.identity', status: 'pending' },
       { kind: 'fake.classification', status: 'defaulted' },
@@ -539,7 +890,11 @@ dbTest(
           .where(eq(schema.importDecision.orgId, ORG_A)),
       ),
     ).toEqual([]);
-    expect(await send(review)).toEqual({ items, nextCursor: null });
+    expect(await send(review)).toEqual({
+      items,
+      nextCursor: null,
+      reviewRevision,
+    });
     const [first] = answers;
     if (!first) throw new Error('Missing review item');
     const submit = (answer: typeof first) =>
@@ -564,15 +919,84 @@ dbTest(
     };
     const exclude = { ...first, value: { ...first.value, value: false } };
     await submit(exclude);
+    expect(await send(review)).toMatchObject({ reviewRevision: null });
     await drainRemap();
     await preview(1);
-    expect(await send(review + '?status=decided')).toMatchObject({
-      items: [{ decidedValue: exclude.value }],
+    const excluded = await send<Page>(review + '?status=decided');
+    expect(excluded).toMatchObject({
+      items: [{ id: first.reviewItemId, decidedValue: exclude.value }],
     });
+    expect(excluded.reviewRevision).not.toBe(reviewRevision);
+    // A delayed bulk save must leave the winner and every other item intact.
+    const stale = {
+      type: problemTypeUri('command-rejected'),
+      code: 'review_changed',
+    };
+    expect(
+      await send(
+        decisions,
+        'POST',
+        {
+          decisions: answers,
+          expectedReviewRevision: reviewRevision,
+        },
+        409,
+      ),
+    ).toMatchObject(stale);
+    expect(await send(review + '?status=decided')).toEqual(excluded);
+
+    // Change the answer again after the reset has passed HTTP ID checks,
+    // keeping the ID, fingerprint, counts and clock unchanged.
+    const expectedReviewRevision = excluded.reviewRevision;
+    const reviewItemIds = [first.reviewItemId];
+    const check = importReads.checkReviewIds;
+    const spy = vi
+      .spyOn(importReads, 'checkReviewIds')
+      .mockImplementationOnce(async (...args) => {
+        await check(...args);
+        await send(
+          decisions,
+          'POST',
+          { decisions: [first], expectedReviewRevision },
+          202,
+        );
+        await drainRemap();
+      });
+    try {
+      expect(
+        await send(
+          decisions + '/reset',
+          'POST',
+          {
+            reviewItemIds,
+            expectedReviewRevision,
+          },
+          409,
+        ),
+      ).toMatchObject(stale);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(
+      await send(
+        decisions,
+        'POST',
+        {
+          decisions: [exclude],
+          expectedReviewRevision,
+        },
+        409,
+      ),
+    ).toMatchObject(stale);
+    const included = await send<Page>(review + '?status=decided');
+    expect(included.items).toMatchObject([
+      { id: first.reviewItemId, decidedValue: first.value },
+    ]);
+    expect(included.reviewRevision).not.toBe(expectedReviewRevision);
     await send(
       decisions + '/reset',
       'POST',
-      { reviewItemIds: [first.reviewItemId] },
+      { reviewItemIds, expectedReviewRevision: included.reviewRevision },
       202,
     );
     await drainRemap();
@@ -586,10 +1010,11 @@ dbTest(
       status: 'awaiting_review',
       counts: { reviews: { 'fake.identity': { pending: 0 } } },
     });
-    expect(await send(review + '?status=pending')).toEqual({
-      items: [],
-      nextCursor: null,
-    });
+    const { reviewRevision: readyRevision, ...pending } = await send<Page>(
+      review + '?status=pending',
+    );
+    expect(pending).toEqual({ items: [], nextCursor: null });
+    expect(z.uuidv7().safeParse(readyRevision).success).toBe(true);
     await send(run + '/commit', 'POST', undefined, 202);
     await drain();
     const committed = await send<components['schemas']['ImportRun']>(run);
@@ -628,6 +1053,27 @@ dbTest(
       wipedAt: null,
     });
     expect(repeated).not.toHaveProperty('confirmSlug');
+    const originalStart = () =>
+      tenant(
+        async () =>
+          (
+            await db.query<{ event: unknown }>(
+              "select to_jsonb(e) as event from domain_event e where org_id=$1 and type='import.run_started' and payload->>'runId'=$2",
+              [ORG_A, repeated.id],
+            )
+          ).rows,
+      );
+    const startedReplay = await originalStart();
+    expect(startedReplay).toMatchObject([
+      {
+        event: {
+          command: 'import.start_run',
+          actor_kind: 'person',
+          actor_id: ADMIN,
+          payload: { runId: repeated.id, mode: 'replay', wipe: true },
+        },
+      },
+    ]);
     await drain();
     const wiped = {
       id: repeated.id,
@@ -637,6 +1083,7 @@ dbTest(
       wipedAt: SYNTHETIC_NOW.toString(),
     };
     expect(await send('runs/' + repeated.id)).toMatchObject(wiped);
+    expect(await originalStart()).toEqual(startedReplay);
     const { items: summaries } = await send<{
       items: components['schemas']['ImportRunSummary'][];
     }>('runs');
@@ -1607,65 +2054,157 @@ dbTest(
 );
 
 dbTest(
-  'invariant 2: partition answers must refer to sources in the run’s org',
+  'an identity conflict cannot authorize merging two retained people',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
-    const { sourceId, runId, rows } = await seedReview(f, 1);
-    const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
-    const request = (method: string, body: unknown) => ({
-      method,
-      body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json' },
-    });
-    expect(
-      (await other('imports/profile', request('PUT', profile))).status,
-    ).toBe(200);
-    const foreign = await other(
-      'imports/sources',
-      request('POST', importSourceBody),
-    );
-    expect(foreign.status).toBe(201);
-    const { id } = z.object({ id: z.uuid() }).parse(await foreign.json());
-    const value = (sourceId: string) => [
-      [{ sourceId, type: 'fake.person', id: '1' }],
-    ];
-    const kind = 'identity.partition';
+    const { runId, rows } = await seedReview(f, 1);
+    const kind = 'identity.link';
     const item = schema.importReviewItem;
+    const side = {
+      displayName: 'Synthetic Singer',
+      context: 'Synthetic',
+      emails: [],
+    };
     await f.tenant(() =>
       f.sql
         .update(item)
         .set({
           kind,
-          defaultValue: value(sourceId),
-          proposal: {
-            members: [
-              { displayName: 'Synthetic', emails: [], context: 'source' },
-            ],
-          },
+          proposal: { left: side, right: side, reason: 'existing_entities' },
+          defaultValue: 'different',
         })
         .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
     );
-    const submit = (target: string, status: number) =>
+    const submit = (value: string, status: number) =>
       f.send(
         'runs/' + runId + '/decisions',
         'POST',
         {
-          decisions: [
-            {
-              reviewItemId: rows[0]?.id,
-              value: { kind, value: value(target) },
-            },
-          ],
+          decisions: [{ reviewItemId: rows[0]?.id, value: { kind, value } }],
         },
         status,
       );
-    expect(await submit(id, 404)).toMatchObject({
-      type: problemTypeUri('not-found'),
+    expect(await submit('same', 422)).toMatchObject({
+      code: 'invalid_value',
+      details: { index: 0 },
     });
-    await submit(VALID_ID, 404);
-    await submit(sourceId, 202);
+    await submit('different', 202);
   },
 );
+
+for (const kind of [
+  'identity.partition',
+  'identity.unmatched',
+  'attendance.unresolved_row',
+] as const)
+  dbTest(
+    'invariant 2: ' + kind + ' answers must refer to sources in the run’s org',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const { sourceId, runId, rows } = await seedReview(f, 1);
+      const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
+      const request = (method: string, body: unknown) => ({
+        method,
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      expect(
+        (await other('imports/profile', request('PUT', profile))).status,
+      ).toBe(200);
+      const foreign = await other(
+        'imports/sources',
+        request('POST', importSourceBody),
+      );
+      expect(foreign.status).toBe(201);
+      const { id } = z.object({ id: z.uuid() }).parse(await foreign.json());
+      const value = (sourceId: string) => {
+        const key = { sourceId, type: 'cg.account', id: '1' };
+        if (kind === 'identity.unmatched')
+          return {
+            action: 'link',
+            clusterKey: key,
+            clusterRevision: 'a'.repeat(64),
+          };
+        return kind === 'identity.partition'
+          ? [[key]]
+          : { action: 'assign', clusterKey: key };
+      };
+      const item = schema.importReviewItem;
+      if (kind === 'identity.unmatched') {
+        await f.tenant(() =>
+          f.sql.insert(schema.importReviewCluster).values({
+            id: uuidv7(f.clock),
+            orgId: ORG_A,
+            runId,
+            clusterRevision: 'a'.repeat(64),
+            preview: {
+              displayName: 'Synthetic target',
+              emails: [],
+              context: 'source',
+              clusterKey: { sourceId, type: 'cg.account', id: '1' },
+            },
+          }),
+        );
+      }
+      await f.tenant(() =>
+        f.sql
+          .update(item)
+          .set({
+            kind,
+            defaultValue:
+              kind === 'identity.partition'
+                ? value(sourceId)
+                : kind === 'identity.unmatched'
+                  ? 'create'
+                  : { action: 'drop' },
+            proposal:
+              kind === 'identity.partition'
+                ? {
+                    members: [
+                      {
+                        displayName: 'Synthetic',
+                        emails: [],
+                        context: 'source',
+                      },
+                    ],
+                  }
+                : kind === 'identity.unmatched'
+                  ? {
+                      displayName: 'Synthetic source',
+                      emails: [],
+                      context: 'source',
+                      clusterKey: { sourceId, type: 'cg.account', id: '2' },
+                    }
+                  : {
+                      rowName: 'Synthetic',
+                      resolution: 'no_account',
+                      cellCount: 1,
+                      matches: [],
+                    },
+          })
+          .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
+      );
+      const submit = (target: string, status: number) =>
+        f.send(
+          'runs/' + runId + '/decisions',
+          'POST',
+          {
+            decisions: [
+              {
+                reviewItemId: rows[0]?.id,
+                value: { kind, value: value(target) },
+              },
+            ],
+          },
+          status,
+        );
+      expect(await submit(id, 404)).toMatchObject({
+        type: problemTypeUri('not-found'),
+      });
+      await submit(VALID_ID, 404);
+      await submit(sourceId, 202);
+    },
+  );
 
 dbTest(
   '1,000 review items page by sort key and ID, filter independently and distinguish changed proposals',
@@ -1679,6 +2218,7 @@ dbTest(
     type Page = {
       items: { id: string; changedSinceDecision: boolean }[];
       nextCursor: string | null;
+      reviewRevision: string;
     };
     const items: Page['items'] = [];
     let cursor: string | null = null;
@@ -1687,6 +2227,7 @@ dbTest(
         path + '?limit=200' + (cursor ? '&cursor=' + cursor : ''),
       );
       expectNoCanaries(page, [secret]);
+      expect(page.reviewRevision).toBe(runId);
       expect(page.items).toHaveLength(200);
       items.push(...page.items);
       cursor = page.nextCursor;
@@ -1774,6 +2315,22 @@ dbTest(
       code: 'invalid_value',
       details: { index: 0 },
     });
+    for (const [route, body] of [
+      [path, { decisions: [wrong] }],
+      [path + '/reset', { reviewItemIds: [reviewItemId] }],
+    ] as const) {
+      expect(
+        await f.send(
+          route,
+          'POST',
+          { ...body, expectedReviewRevision: 'invalid' },
+          422,
+        ),
+      ).toMatchObject({
+        type: problemTypeUri('validation-failed'),
+        errors: [{ pointer: '/body/expectedReviewRevision' }],
+      });
+    }
     for (const count of [0, 501]) {
       await f.send(
         path,
@@ -1795,6 +2352,15 @@ dbTest(
       404,
     );
     await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
+    await f.send(
+      path + '/reset',
+      'POST',
+      {
+        reviewItemIds: [VALID_ID],
+        expectedReviewRevision: VALID_ID,
+      },
+      404,
+    );
     await f.send('runs/' + runId + '/cancel', 'POST', undefined, 202);
     await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
   },

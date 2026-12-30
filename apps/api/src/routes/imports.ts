@@ -28,12 +28,15 @@ import {
   importDecisionBatch,
   importPage,
   ImportProfile,
+  ImportReviewCluster,
+  ImportReviewClustersQuery,
   ImportReviewQuery,
   importReviewSchemas,
   ImportRun,
   ImportRunsQuery,
   ImportRunSummary,
   importSourceSchemas,
+  RecordImportDecisionsInput,
   ResetImportDecisionsBody,
   sameChoirGeniusSite,
   StartImportRunInput,
@@ -56,6 +59,7 @@ import {
   firstRow,
   lockCurrentSecretRef,
   readProfile,
+  readReviewClusters,
   readReviews,
   readRun,
   readRuns,
@@ -129,10 +133,15 @@ export function registerImports(
   const byKind = new Map(kinds.map((kind) => [kind.kind, kind]));
   const profile = named('ImportProfile', ImportProfile);
   const run = named('ImportRun', ImportRun);
-  const reviewPage = importPage(reviews.item);
+  const reviewPage = importPage(reviews.item).extend({
+    reviewRevision: z.uuid().nullable(),
+  });
+  const clusterPage = importPage(
+    named('ImportReviewCluster', ImportReviewCluster),
+  );
   app.openAPIRegistry.register('ImportDecisionValue', reviews.value);
   // The command validates this union against the actual item under lock.
-  const decisions = z.strictObject({
+  const decisions = RecordImportDecisionsInput.omit({ runId: true }).extend({
     decisions: importDecisionBatch(
       z.unknown().nonoptional().openapi('ImportDecisionValue'),
     ),
@@ -555,6 +564,33 @@ export function registerImports(
   app.openapi(
     createOrgRoute({
       method: 'get',
+      path: `${runPath}/review-clusters`,
+      operationId: 'listImportReviewClusters',
+      tags,
+      summary: 'Page through available identity clusters for this import',
+      request: { params: runParams, query: ImportReviewClustersQuery },
+      responses: {
+        200: {
+          description: 'Identity targets for local search by an administrator.',
+          content: json(clusterPage),
+        },
+        ...problemResponses,
+      },
+    }),
+    async (c) => {
+      const { org } = requireOrg(c);
+      const { runId } = c.req.valid('param');
+      const query = c.req.valid('query');
+      const page = await orgRead(c, 'admin:read', (db) =>
+        readReviewClusters(db, org.id, runId, query),
+      );
+      return c.json(checked(clusterPage, page), 200);
+    },
+  );
+
+  app.openapi(
+    createOrgRoute({
+      method: 'get',
       path: `${runPath}/review-items`,
       operationId: 'listImportReviewItems',
       tags,
@@ -597,14 +633,14 @@ export function registerImports(
     async (c) => {
       const { org } = requireOrg(c);
       const { runId } = c.req.valid('param');
-      const { decisions } = c.req.valid('json');
+      const input = c.req.valid('json');
       await orgRead(c, 'admin:write', (db) =>
         checkReviewIds(
           db,
           org.id,
           runId,
-          decisions.map((d) => d.reviewItemId),
-          decisions.flatMap(({ value }) => {
+          input.decisions.map((d) => d.reviewItemId),
+          input.decisions.flatMap(({ value }) => {
             const parsed = reviews.value.safeParse(value);
             if (!parsed.success) return [];
             return (
@@ -613,7 +649,7 @@ export function registerImports(
           }),
         ),
       );
-      await write(c, recordImportDecisionsCommand, { runId, decisions });
+      await write(c, recordImportDecisionsCommand, { ...input, runId });
       return c.body(null, 202);
     },
   );
@@ -631,11 +667,11 @@ export function registerImports(
     async (c) => {
       const { org } = requireOrg(c);
       const { runId } = c.req.valid('param');
-      const { reviewItemIds } = c.req.valid('json');
+      const input = c.req.valid('json');
       await orgRead(c, 'admin:write', (db) =>
-        checkReviewIds(db, org.id, runId, reviewItemIds),
+        checkReviewIds(db, org.id, runId, input.reviewItemIds),
       );
-      await write(c, resetImportDecisionsCommand, { runId, reviewItemIds });
+      await write(c, resetImportDecisionsCommand, { ...input, runId });
       return c.body(null, 202);
     },
   );

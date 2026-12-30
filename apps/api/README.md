@@ -126,6 +126,7 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 | `POST /runs` | `startImportRun` | 201 with the new evaluation run |
 | `GET /runs/{runId}` | `getImportRun` | Status, progress, counts and error code |
 | `GET /runs/{runId}/review-items` | `listImportReviewItems` | Up to 200 proposals in sort order, filterable by `kind` and `status` |
+| `GET /runs/{runId}/review-clusters` | `listImportReviewClusters` | Up to 200 identity targets by UUID, using the same cursor convention |
 | `POST /runs/{runId}/decisions` | `recordImportDecisions` | 202 for 1–500 answers and a new mapping pass |
 | `POST /runs/{runId}/decisions/reset` | `resetImportDecisions` | 202 for resetting 1–500 choices and mapping again |
 | `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
@@ -149,7 +150,17 @@ Source labels and configuration text must use well-formed Unicode and exclude NU
 
 Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
-The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. The read-only `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. Omit this item from decision submissions.
+Each `review-items` page includes a `reviewRevision` UUID for the current pass in `awaiting_review`, or `null` outside review. Only combine pages with the same non-null revision. Send that UUID as the top-level `expectedReviewRevision` in both `decisions` and `decisions/reset` requests. If another mapping pass has replaced the review, a stale revision rejects the entire batch with 409 `command-rejected`, code `review_changed`. Reload the proposals and check the choices again before resubmitting. Older clients can omit `expectedReviewRevision` but lose this check. Update the API before the web app because the editor needs `reviewRevision` to enable writes.
+
+The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure, taxonomy, schedule, auditions, rosters, RSVPs and attendance. In `identity.partition`, `proposal.value.memberKeys` follows the displayed member order. Each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. Each external key in a partition or `attendance.unresolved_row` assignment must reference a source in the run’s org.
+
+For `identity.unmatched`, choose `create`, `skip` or `{ action: "link", clusterKey, clusterRevision }`. Page through `review-clusters` and search locally so names and addresses never enter request URLs. A target exposes only its elected external key, revision, display name, normalized addresses and short source context, plus a pagination ID. Use the target’s key and revision together. The ID cannot receive a decision. Refetch after mapping. Missing or stale targets return 404. Duplicate answers, self-links, cycles and links to a person skipped or linked elsewhere in the batch return `invalid_value`. Different existing OrgPersons stay separate.
+
+The picker describes each base cluster before manual links and season edits. It orders addresses by source precedence. Reordering seasons can change which name or email goes into the final profile. Check `blocking` on each identity review, including `identity.email_match`. An automatic match that would replace a saved manual link requires an explicit choice.
+
+The `schedule.production` proposal shows its original title and dates, reviewed season, source connector and assigned events in local schedule order. Each event has `date`, `title`, approved `type` and exact decimal `weight`. Excluded productions have an empty event list. Older previews can omit the new fields.
+
+Omit the three read-only proposals from decision submissions. The `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. The `schedule.unplaced_events` proposal counts events left outside production windows. The `attendance.skipped` proposal counts marks on cancelled or untracked events.
 
 Submit related `structure.season` edits together so the final names are unique and dates do not overlap. A ChoirGenius label or subgroup with `proposal.value.invalidName` requires an explicit rename or drop. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
 

@@ -942,6 +942,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Page through available identity clusters for this import */
+    get: operations['listImportReviewClusters'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items': {
     parameters: {
       query?: never;
@@ -1086,7 +1103,18 @@ export interface components {
       | components['schemas']['ImportDecisionValue.structure.section_disagreement']
       | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
       | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
-      | components['schemas']['ImportDecisionValue.taxonomy.monday_flag'];
+      | components['schemas']['ImportDecisionValue.taxonomy.monday_flag']
+      | components['schemas']['ImportDecisionValue.schedule.event_type']
+      | components['schemas']['ImportDecisionValue.schedule.production']
+      | components['schemas']['ImportDecisionValue.schedule.weight_rules']
+      | components['schemas']['ImportDecisionValue.auditions.result_label']
+      | components['schemas']['ImportDecisionValue.auditions.group_season']
+      | components['schemas']['ImportDecisionValue.auditions.custom_fields']
+      | components['schemas']['ImportDecisionValue.rosters.status_label']
+      | components['schemas']['ImportDecisionValue.rosters.partial_override']
+      | components['schemas']['ImportDecisionValue.attendance.unresolved_row']
+      | components['schemas']['ImportDecisionValue.rsvp.values']
+      | components['schemas']['ImportDecisionValue.attendance.values'];
     'ImportDecisionValue.identity.email_match': {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -1133,8 +1161,19 @@ export interface components {
        * @enum {string}
        */
       kind: 'identity.unmatched';
-      /** @enum {string} */
-      value: 'create' | 'skip';
+      value:
+        | ('create' | 'skip')
+        | {
+            clusterKey: {
+              /** Format: uuid */
+              sourceId: string;
+              type: string;
+              id: string;
+            };
+            clusterRevision: string;
+            /** @enum {string} */
+            action: 'link';
+          };
     };
     'ImportDecisionValue.structure.season_start': {
       /**
@@ -1254,6 +1293,206 @@ export interface components {
             /** @enum {string} */
             action: 'drop';
           };
+    };
+    'ImportDecisionValue.schedule.event_type': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.event_type';
+      value: {
+        name: string;
+        color: string;
+        tracksAttendance: boolean;
+        defaultWeight: string | number;
+        /** @enum {string} */
+        productionRole: 'performance' | 'rehearsal' | 'standalone';
+      };
+    };
+    'ImportDecisionValue.schedule.production': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.production';
+      value: {
+        name: string;
+        /** @enum {string} */
+        kind: 'cycle' | 'one_off';
+        include: boolean;
+      };
+    };
+    'ImportDecisionValue.schedule.weight_rules': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.weight_rules';
+      value: {
+        rules: {
+          titleContains: string;
+          weight: number;
+        }[];
+      };
+    };
+    'ImportDecisionValue.auditions.result_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.result_label';
+      value: {
+        name: string;
+        /** @enum {string} */
+        category:
+          | 'inquiry'
+          | 'scheduled'
+          | 'auditioned'
+          | 'accepted'
+          | 'waitlisted'
+          | 'declined'
+          | 'withdrawn';
+      };
+    };
+    'ImportDecisionValue.auditions.group_season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.group_season';
+      value:
+        | {
+            seasonName: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'skip';
+          };
+    };
+    'ImportDecisionValue.auditions.custom_fields': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.custom_fields';
+      value: {
+        website:
+          | {
+              /** @enum {string} */
+              action: 'field';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'drop';
+            };
+        heard_about:
+          | {
+              /** @enum {string} */
+              action: 'field';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'drop';
+            };
+      };
+    };
+    'ImportDecisionValue.rosters.status_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rosters.status_label';
+      value:
+        | {
+            name: string;
+            color: string;
+            /** @enum {string} */
+            category: 'candidate' | 'on_roster' | 'off_roster';
+            /** @enum {string} */
+            action: 'state';
+          }
+        | {
+            /** @enum {string} */
+            action: 'none';
+          };
+    };
+    'ImportDecisionValue.rosters.partial_override': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rosters.partial_override';
+      value: {
+        enabled: boolean;
+        label: string;
+      };
+    };
+    'ImportDecisionValue.attendance.unresolved_row': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attendance.unresolved_row';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          }
+        | {
+            /** @enum {string} */
+            action: 'assign';
+            clusterKey: {
+              /** Format: uuid */
+              sourceId: string;
+              type: string;
+              id: string;
+            };
+          };
+    };
+    'ImportDecisionValue.rsvp.values': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rsvp.values';
+      value: {
+        /** @enum {string} */
+        0: 'yes' | 'no' | 'maybe' | 'partial' | 'virtual';
+        /** @enum {string} */
+        1: 'yes' | 'no' | 'maybe' | 'partial' | 'virtual';
+        /** @enum {string} */
+        0.5: 'yes' | 'no' | 'maybe' | 'partial' | 'virtual';
+        /** @enum {string} */
+        v: 'yes' | 'no' | 'maybe' | 'partial' | 'virtual';
+      };
+    };
+    'ImportDecisionValue.attendance.values': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attendance.values';
+      value: {
+        defs: {
+          name: string;
+          color: string;
+          sortOrder?: number;
+          /** @enum {string} */
+          category: 'present' | 'partial' | 'absent' | 'excused';
+          credit: string | number | null;
+          flagInDebrief?: boolean;
+        }[];
+        map: {
+          0: string;
+          1: string;
+          0.5: {
+            normal: string;
+            weighted: string;
+          };
+        };
+      };
     };
     Health: {
       /** @enum {string} */
@@ -2670,6 +2909,20 @@ export interface components {
         };
       };
     };
+    ImportReviewCluster: {
+      displayName: string;
+      emails: string[];
+      context: string;
+      clusterKey: {
+        /** Format: uuid */
+        sourceId: string;
+        type: string;
+        id: string;
+      };
+      clusterRevision: string;
+      /** Format: uuid */
+      id: string;
+    };
     ReviewItem: {
       /** Format: uuid */
       id: string;
@@ -2688,7 +2941,20 @@ export interface components {
         | 'structure.section_disagreement'
         | 'taxonomy.cg_label'
         | 'taxonomy.cg_subgroup'
-        | 'taxonomy.monday_flag';
+        | 'taxonomy.monday_flag'
+        | 'schedule.event_type'
+        | 'schedule.production'
+        | 'schedule.weight_rules'
+        | 'schedule.unplaced_events'
+        | 'auditions.result_label'
+        | 'auditions.group_season'
+        | 'auditions.custom_fields'
+        | 'rosters.status_label'
+        | 'rosters.partial_override'
+        | 'attendance.unresolved_row'
+        | 'rsvp.values'
+        | 'attendance.values'
+        | 'attendance.skipped';
       blocking: boolean;
       /** @enum {string} */
       status: 'pending' | 'decided' | 'defaulted';
@@ -2707,7 +2973,20 @@ export interface components {
         | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
         | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
         | components['schemas']['ImportDecisionValue.taxonomy.monday_flag']
-        | components['schemas']['ImportReviewDefault.people.emails'];
+        | components['schemas']['ImportDecisionValue.schedule.event_type']
+        | components['schemas']['ImportDecisionValue.schedule.production']
+        | components['schemas']['ImportDecisionValue.schedule.weight_rules']
+        | components['schemas']['ImportDecisionValue.auditions.result_label']
+        | components['schemas']['ImportDecisionValue.auditions.group_season']
+        | components['schemas']['ImportDecisionValue.auditions.custom_fields']
+        | components['schemas']['ImportDecisionValue.rosters.status_label']
+        | components['schemas']['ImportDecisionValue.rosters.partial_override']
+        | components['schemas']['ImportDecisionValue.attendance.unresolved_row']
+        | components['schemas']['ImportDecisionValue.rsvp.values']
+        | components['schemas']['ImportDecisionValue.attendance.values']
+        | components['schemas']['ImportReviewDefault.people.emails']
+        | components['schemas']['ImportReviewDefault.schedule.unplaced_events']
+        | components['schemas']['ImportReviewDefault.attendance.skipped'];
       decidedValue?: components['schemas']['ImportDecisionValue'];
       changedSinceDecision: boolean;
     };
@@ -2725,7 +3004,20 @@ export interface components {
       | components['schemas']['ImportReviewProposal.structure.section_disagreement']
       | components['schemas']['ImportReviewProposal.taxonomy.cg_label']
       | components['schemas']['ImportReviewProposal.taxonomy.cg_subgroup']
-      | components['schemas']['ImportReviewProposal.taxonomy.monday_flag'];
+      | components['schemas']['ImportReviewProposal.taxonomy.monday_flag']
+      | components['schemas']['ImportReviewProposal.schedule.event_type']
+      | components['schemas']['ImportReviewProposal.schedule.production']
+      | components['schemas']['ImportReviewProposal.schedule.weight_rules']
+      | components['schemas']['ImportReviewProposal.schedule.unplaced_events']
+      | components['schemas']['ImportReviewProposal.auditions.result_label']
+      | components['schemas']['ImportReviewProposal.auditions.group_season']
+      | components['schemas']['ImportReviewProposal.auditions.custom_fields']
+      | components['schemas']['ImportReviewProposal.rosters.status_label']
+      | components['schemas']['ImportReviewProposal.rosters.partial_override']
+      | components['schemas']['ImportReviewProposal.attendance.unresolved_row']
+      | components['schemas']['ImportReviewProposal.rsvp.values']
+      | components['schemas']['ImportReviewProposal.attendance.values']
+      | components['schemas']['ImportReviewProposal.attendance.skipped'];
     'ImportReviewProposal.identity.email_match': {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -2798,6 +3090,12 @@ export interface components {
           emails: string[];
           context: string;
         }[];
+        memberKeys?: {
+          /** Format: uuid */
+          sourceId: string;
+          type: string;
+          id: string;
+        }[];
         linked?: number[][];
       };
     };
@@ -2811,6 +3109,13 @@ export interface components {
         displayName: string;
         emails: string[];
         context: string;
+        clusterKey?: {
+          /** Format: uuid */
+          sourceId: string;
+          type: string;
+          id: string;
+        };
+        conflict?: boolean;
       };
     };
     'ImportReviewProposal.structure.season_start': {
@@ -2964,11 +3269,224 @@ export interface components {
             };
       };
     };
+    'ImportReviewProposal.schedule.event_type': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.event_type';
+      value: {
+        typeId: string;
+        name: string | null;
+        conflictingTarget?: {
+          name: string;
+          color: string;
+          tracksAttendance: boolean;
+          defaultWeight: string | number;
+          /** @enum {string} */
+          productionRole: 'performance' | 'rehearsal' | 'standalone';
+        };
+      };
+    };
+    'ImportReviewProposal.schedule.production': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.production';
+      value: {
+        title: string;
+        /** Format: date */
+        startsOn: string;
+        /** Format: date */
+        endsOn: string;
+        season?: string;
+        /** @enum {string} */
+        source?: 'monday' | 'choirgenius';
+        events?: {
+          /** Format: date */
+          date: string;
+          title: string;
+          type: string;
+          weight: string;
+        }[];
+      };
+    };
+    'ImportReviewProposal.schedule.weight_rules': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.weight_rules';
+      value: {
+        /** @enum {string} */
+        preset: 'generic' | 'cantori';
+      };
+    };
+    'ImportReviewProposal.schedule.unplaced_events': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'schedule.unplaced_events';
+      value: {
+        count: number;
+      };
+    };
+    'ImportReviewProposal.auditions.result_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.result_label';
+      value: {
+        label: string;
+        conflictingName?: string;
+      };
+    };
+    'ImportReviewProposal.auditions.group_season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.group_season';
+      value: {
+        groupTitle: string;
+        seasonNames: string[];
+        conflictingSeason?: string;
+      };
+    };
+    'ImportReviewProposal.auditions.custom_fields': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'auditions.custom_fields';
+      value: {
+        website:
+          | {
+              /** @enum {string} */
+              action: 'field';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'drop';
+            };
+        heard_about:
+          | {
+              /** @enum {string} */
+              action: 'field';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'drop';
+            };
+      };
+    };
+    'ImportReviewProposal.rosters.status_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rosters.status_label';
+      value: {
+        label: string;
+        color: string | null;
+        /** @enum {string} */
+        conflict?: 'duplicate_name' | 'multiple_states';
+      };
+    };
+    'ImportReviewProposal.rosters.partial_override': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rosters.partial_override';
+      value: {
+        enabled: boolean;
+        label: string;
+      };
+    };
+    'ImportReviewProposal.attendance.unresolved_row': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attendance.unresolved_row';
+      value: {
+        rowName: string;
+        /** @enum {string} */
+        resolution: 'resolved' | 'no_account' | 'ambiguous';
+        cellCount: number;
+        matches: {
+          clusterKey: {
+            /** Format: uuid */
+            sourceId: string;
+            type: string;
+            id: string;
+          };
+          displayName: string;
+        }[];
+        conflict?: boolean;
+      };
+    };
+    'ImportReviewProposal.rsvp.values': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'rsvp.values';
+      value: {
+        /** @enum {string} */
+        preset: 'generic' | 'cantori';
+      };
+    };
+    'ImportReviewProposal.attendance.values': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attendance.values';
+      value: {
+        /** @enum {string} */
+        preset: 'generic' | 'cantori';
+        conflictingLeaveValue?: string;
+      };
+    };
+    'ImportReviewProposal.attendance.skipped': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attendance.skipped';
+      value: {
+        untracked: number;
+        cancelled: number;
+      };
+    };
     'ImportReviewDefault.people.emails': {
       /** @enum {string} */
       kind: 'people.emails';
       /** @enum {string} */
       value: 'first';
+    };
+    'ImportReviewDefault.schedule.unplaced_events': {
+      /** @enum {string} */
+      kind: 'schedule.unplaced_events';
+      value: {
+        /** @enum {string} */
+        action: 'standalone';
+      };
+    };
+    'ImportReviewDefault.attendance.skipped': {
+      /** @enum {string} */
+      kind: 'attendance.skipped';
+      value: {
+        untracked: number;
+        cancelled: number;
+      };
     };
   };
   responses: never;
@@ -6431,6 +6949,57 @@ export interface operations {
       };
     };
   };
+  listImportReviewClusters: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Identity targets for local search by an administrator. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ImportReviewCluster'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   listImportReviewItems: {
     parameters: {
       query?: {
@@ -6450,7 +7019,20 @@ export interface operations {
           | 'structure.section_disagreement'
           | 'taxonomy.cg_label'
           | 'taxonomy.cg_subgroup'
-          | 'taxonomy.monday_flag';
+          | 'taxonomy.monday_flag'
+          | 'schedule.event_type'
+          | 'schedule.production'
+          | 'schedule.weight_rules'
+          | 'schedule.unplaced_events'
+          | 'auditions.result_label'
+          | 'auditions.group_season'
+          | 'auditions.custom_fields'
+          | 'rosters.status_label'
+          | 'rosters.partial_override'
+          | 'attendance.unresolved_row'
+          | 'rsvp.values'
+          | 'attendance.values'
+          | 'attendance.skipped';
         status?: 'pending' | 'decided' | 'defaulted';
       };
       header?: {
@@ -6475,6 +7057,8 @@ export interface operations {
             items: components['schemas']['ReviewItem'][];
             /** Format: uuid */
             nextCursor: string | null;
+            /** Format: uuid */
+            reviewRevision: string | null;
           };
         };
       };
@@ -6514,6 +7098,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Reject the batch if this review pass is no longer current.
+           */
+          expectedReviewRevision?: string;
           decisions: {
             /** Format: uuid */
             reviewItemId: string;
@@ -6566,6 +7155,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Reject the batch if this review pass is no longer current.
+           */
+          expectedReviewRevision?: string;
           reviewItemIds: string[];
         };
       };

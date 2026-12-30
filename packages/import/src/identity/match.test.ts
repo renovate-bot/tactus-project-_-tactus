@@ -69,7 +69,13 @@ test('Unicode matching evidence survives even when a spelling cannot be a profil
   ]);
   // Only the account provides a valid spelling, after its first address.
   expect(result.clusters).toMatchObject([{ emails: [alternate, email] }]);
-  expect(match([{ ...board, emails: [raw] }]).clusters[0]?.emails).toEqual([]);
+  expect(result.reviewClusters).toMatchObject([{ emails: [alternate, email] }]);
+  const invalid = match([{ ...board, emails: [raw] }]);
+  expect(invalid.clusters[0]?.emails).toEqual([]);
+  expect(invalid.reviewClusters[0]?.emails).toEqual([]);
+  expect(invalid.reviewClusters[0]?.clusterRevision).not.toEqual(
+    match([board]).reviewClusters[0]?.clusterRevision,
+  );
 });
 
 test('normalizes accents, punctuation and titles and keeps a separate partial name', () => {
@@ -208,6 +214,287 @@ test('unmatched records default to create, can be skipped and cannot repeat a ke
   expect(() => match([account, account])).toThrow(ImportError);
 });
 
+function manualLink(
+  result: ReturnType<typeof match>,
+  source: PersonCandidate,
+  target: PersonCandidate,
+) {
+  const cluster = result.reviewClusters.find(
+    (c) => c.clusterKey.id === target.key.id,
+  );
+  if (!cluster) throw new Error('Missing synthetic cluster');
+  return answer(
+    result.items.filter((item) => item.subjectKey === identityKey(source.key)),
+    'identity.unmatched',
+    {
+      action: 'link',
+      clusterKey: cluster.clusterKey,
+      clusterRevision: cluster.clusterRevision,
+    },
+  );
+}
+
+test('an unmatched row can link to an unrelated retained cluster with no previous review item', () => {
+  const target = candidate('unlisted', {
+    displayName: 'Alex Example',
+    givenName: 'Private',
+  });
+  const source = candidate('new', {
+    displayName: '<img onerror=alert(1)>',
+    precedence: 100,
+  });
+  const existing = new Map([[identityKey(target.key), 'protected']]);
+  const preview = match([source, target], [], existing);
+  expect(preview.items).toHaveLength(1);
+  expect(JSON.stringify(preview.reviewClusters)).not.toMatch(
+    /Private|protected/,
+  );
+  expect(preview.reviewClusters).toContainEqual(
+    expect.objectContaining({
+      clusterKey: source.key,
+      displayName: source.displayName,
+    }),
+  );
+  const link = manualLink(preview, source, target);
+  const applied = match([target, source], [link], existing);
+  expect(applied.reviewClusters).toHaveLength(1);
+  expect(applied.clusterOf(source.key)).toBe(applied.clusterOf(target.key));
+  expect(applied.clusters).toMatchObject([
+    {
+      existingEntityId: 'protected',
+      primaryKey: target.key,
+      keys: [source.key, target.key],
+    },
+  ]);
+  expect(applied.items).toMatchObject([
+    { kind: 'identity.unmatched', status: 'decided' },
+  ]);
+  // A wipe removes the bindings, not the saved election.
+  expect(match([source, target], [link]).clusters).toMatchObject([
+    { primaryKey: target.key },
+  ]);
+  for (const rows of [
+    [source],
+    [source, { ...target, displayName: 'New Name' }],
+    [{ ...source, emails: [email] }, target],
+  ]) {
+    const stale = match(rows, [link], existing);
+    expect(
+      stale.items.find((i) => i.subjectKey === link.subjectKey),
+    ).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      defaultValue: 'create',
+    });
+    expect(stale.clusterOf(source.key)?.keys).toEqual([source.key]);
+  }
+  existing.set(identityKey(source.key), 'another');
+  expect(match([source, target], [link], existing).clusters).toHaveLength(2);
+});
+
+test('a new email match cannot silently replace a manual link after a cancelled preview or wipe', () => {
+  const source = candidate('a', {
+    displayName: 'Alex Example',
+    emails: [email],
+  });
+  const target = candidate('b', {
+    displayName: 'Blair Singer',
+    emails: ['b@example.test'],
+  });
+  const extra = candidate('c', { displayName: 'Casey Voice', emails: [email] });
+  const initial = match([source, target]);
+  const saved = manualLink(initial, source, target);
+  const rows = [extra, target, source];
+  const review = match(rows, [saved]);
+  expect(
+    review.items.find((item) => item.kind === 'identity.email_match'),
+  ).toMatchObject({
+    blocking: true,
+    status: 'pending',
+    defaultValue: 'different',
+  });
+  expect(review.clusterOf(source.key)).toBe(review.clusterOf(target.key));
+  expect(review.clusterOf(extra.key)).not.toBe(review.clusterOf(source.key));
+  for (const changed of [
+    [source, extra],
+    [source, { ...target, emails: ['new@example.test'] }, extra],
+    [{ ...source, displayName: 'Renamed Example' }, target, extra],
+  ]) {
+    const pending = match(changed, [saved]);
+    expect(
+      pending.items.find((item) => item.subjectKey === saved.subjectKey),
+    ).toMatchObject({
+      kind: 'identity.unmatched',
+      blocking: true,
+      status: 'pending',
+    });
+    expect(pending.clusterOf(source.key)?.keys).toEqual([source.key]);
+  }
+  const separate = answer(review.items, 'identity.email_match', 'different');
+  const retained = new Map([
+    [identityKey(source.key), 'approved'],
+    [identityKey(target.key), 'approved'],
+    [identityKey(extra.key), 'another'],
+  ]);
+  for (const refs of [new Map<string, string>(), retained]) {
+    const replay = match(rows.toReversed(), [saved, separate], refs);
+    expect(replay.items.filter((item) => item.status === 'pending')).toEqual(
+      [],
+    );
+    expect(replay.clusterOf(source.key)).toBe(replay.clusterOf(target.key));
+    expect(replay.clusterOf(extra.key)).not.toBe(replay.clusterOf(source.key));
+  }
+  const together = answer(review.items, 'identity.email_match', 'same');
+  const revised = match(rows, [saved, together]);
+  expect(revised.items.filter((item) => item.status === 'pending')).toEqual([]);
+  expect(revised.clusterOf(source.key)).toBe(revised.clusterOf(extra.key));
+  expect(revised.clusterOf(target.key)).not.toBe(revised.clusterOf(source.key));
+});
+
+test('roster continuity cannot absorb the source of a manual link without review', () => {
+  const source = candidate('a', {
+    exclusiveGroup: 'earlier',
+    continuityGroup: 'roster',
+  });
+  const target = candidate('b', { displayName: 'Blair Singer' });
+  const saved = manualLink(match([source, target]), source, target);
+  const extra = candidate('c', {
+    exclusiveGroup: 'later',
+    continuityGroup: 'roster',
+  });
+  const result = match([source, target, extra], [saved]);
+  expect(
+    result.items.find((item) => item.kind === 'identity.link'),
+  ).toMatchObject({
+    blocking: true,
+    status: 'pending',
+    defaultValue: 'different',
+  });
+  expect(result.clusterOf(source.key)).toBe(result.clusterOf(target.key));
+  expect(result.clusterOf(extra.key)).not.toBe(result.clusterOf(source.key));
+});
+
+test('picker cards follow profile name and contact precedence without changing a retained key', () => {
+  const CG = candidate('c', {
+    displayName: 'Choir Singer',
+    context: 'ChoirGenius',
+    emails: [email, 'cg@example.test'],
+    precedence: 300,
+  });
+  const roster = candidate('r', {
+    displayName: 'Roster Singer',
+    emails: ['roster@example.test', email],
+    precedence: 200,
+    emailPrecedence: 200,
+  });
+  const audition = candidate('a', {
+    displayName: 'Audition Singer',
+    emails: ['audition@example.test', email],
+    precedence: 100,
+    emailPrecedence: 100,
+    contactDate: '2030-02-01',
+  });
+  const retained = new Map([[identityKey(audition.key), 'retained']]);
+  const records = [roster, audition];
+  expect(match(records, [], retained).reviewClusters).toMatchObject([
+    { displayName: roster.displayName, clusterKey: audition.key },
+  ]);
+  expect(match([...records, CG], [], retained).reviewClusters).toMatchObject([
+    {
+      displayName: CG.displayName,
+      context: CG.context,
+      clusterKey: audition.key,
+      emails: [
+        'roster@example.test',
+        email,
+        'audition@example.test',
+        'cg@example.test',
+      ],
+    },
+  ]);
+});
+
+test('manual links reject self-links, cycles, skipped targets and indirect saved splits on replay', () => {
+  const a = candidate('a', { displayName: 'Alex Example' });
+  const b = candidate('b', { displayName: 'Other Singer' });
+  const c = candidate('c', { displayName: 'Third Example' });
+  const initial = match([a, b, c]);
+  const ab = manualLink(initial, a, b);
+  const ba = manualLink(initial, b, a);
+  for (const decisions of [
+    [manualLink(initial, a, a)],
+    [ab, ba],
+    [ab, { ...ba, value: 'skip' }],
+  ]) {
+    const replay = match([c, b, a], decisions);
+    expect(replay.clusters).toHaveLength(3);
+    expect(
+      replay.items.find((item) => item.subjectKey === ab.subjectKey),
+    ).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      proposal: { conflict: true },
+    });
+  }
+  const rows = [{ ...a, emails: [email] }, { ...b, emails: [email] }, c];
+  const split = answer(match(rows).items, 'identity.email_match', 'different');
+  const separate = match(rows, [split]);
+  const indirect = match(rows, [
+    split,
+    manualLink(separate, a, c),
+    manualLink(separate, b, c),
+  ]);
+  expect(indirect.clusters).toHaveLength(3);
+  expect(
+    indirect.items.filter((item) => item.status === 'pending'),
+  ).toHaveLength(2);
+});
+
+test('an explicitly linked pair from one source needs no new partition once both bindings are retained', () => {
+  const other = candidate('other', {
+    displayName: 'Other Example',
+    exclusiveGroup: 'cg',
+  });
+  const initial = match([account, other]);
+  const choice = manualLink(initial, account, other);
+  const approved = match([account, other], [choice]);
+  expect(approved.clusters).toMatchObject([{ primaryKey: other.key }]);
+  const bindings = new Map(
+    [account, other].map((row) => [identityKey(row.key), 'retained']),
+  );
+  const replay = match([other, account], [choice], bindings);
+  expect(replay.items).toEqual([]);
+  expect(replay.clusters).toHaveLength(1);
+});
+
+test('several links to a cluster are stable across permutations and reopen when its membership changes', () => {
+  const target = candidate('target', {
+    displayName: 'Taylor Example',
+    emails: [email],
+  });
+  const first = candidate('first', { displayName: 'Other Singer' });
+  const second = candidate('second', { displayName: 'Another Name' });
+  const records = [first, target, second];
+  const preview = match(records);
+  const answers = [first, second].map((row) =>
+    manualLink(preview, row, target),
+  );
+  const approved = match(records, answers);
+  expect(approved.clusters).toMatchObject([
+    {
+      primaryKey: target.key,
+      keys: [first.key, second.key, target.key],
+    },
+  ]);
+  expect(
+    JSON.stringify(match(records.toReversed(), answers.toReversed())),
+  ).toBe(JSON.stringify(approved));
+  const extra = candidate('z', { displayName: 'New Address', emails: [email] });
+  const replay = match([...records, extra], answers);
+  expect(replay.items.filter((i) => i.status === 'pending')).toHaveLength(2);
+  expect(replay.clusterOf(target.key)?.keys).toEqual([target.key, extra.key]);
+});
+
 test('external references win over precedence and different entities need explicit review', () => {
   const existing = new Map([[identityKey(account.key), 'anchor']]);
   expect(match([account, board], [], existing).clusters).toMatchObject([
@@ -232,6 +519,16 @@ test('external references win over precedence and different entities need explic
         blocking: true,
         defaultValue: 'different',
       },
+    ]);
+    const invalid = answer(result.items, 'identity.link', 'same');
+    const reopened = match(
+      [account, { ...board, emails }],
+      [invalid],
+      existing,
+    );
+    expect(reopened.clusters).toHaveLength(2);
+    expect(reopened.items).toMatchObject([
+      { status: 'pending', blocking: true },
     ]);
   }
 });
@@ -435,9 +732,42 @@ test('a partition keeps both original board attachments when a fifth record brid
     result.items.find((i) => i.kind === 'identity.partition'),
   ).toMatchObject({
     status: 'pending',
+    proposal: { memberKeys: [a.key, b.key, c.key, d.key, e.key] },
     defaultValue: [
       [a.key, b.key, e.key],
       [c.key, d.key],
     ],
   });
+});
+
+test('review positions follow encoded member keys even when the suggested groups interleave', () => {
+  const a = candidate('/A', {
+    exclusiveGroup: 'accounts',
+    context: 'First',
+    emails: [email],
+    displayName: 'Other Example',
+  });
+  const b = candidate('B', { exclusiveGroup: 'accounts', context: 'Second' });
+  const c = candidate('C', {
+    exclusiveGroup: 'roster',
+    context: 'Third',
+    emails: [email],
+  });
+  const rows = [c, b, a];
+  const { items } = match(rows);
+  expect(items.find((i) => i.kind === 'identity.partition')).toMatchObject({
+    proposal: {
+      members: [
+        { context: 'First' },
+        { context: 'Second' },
+        { context: 'Third' },
+      ],
+    },
+    defaultValue: [[a.key, c.key], [b.key]],
+  });
+  const regrouped = match(rows, [
+    answer(items, 'identity.partition', [[a.key], [b.key, c.key]]),
+  ]);
+  expect(regrouped.clusterOf(a.key)).not.toBe(regrouped.clusterOf(c.key));
+  expect(regrouped.clusterOf(b.key)).toBe(regrouped.clusterOf(c.key));
 });

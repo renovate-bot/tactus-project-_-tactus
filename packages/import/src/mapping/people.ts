@@ -34,12 +34,16 @@ export function required<T>(value: T | undefined): T {
   return value;
 }
 
-function accountKey(sourceId: string, accountId: string): ExternalKey {
+export function accountKey(sourceId: string, accountId: string): ExternalKey {
   return { sourceId, type: 'cg.account', id: accountId };
 }
 
 function mondayKey(sourceId: string, itemId: string): ExternalKey {
   return { sourceId, type: 'monday.item', id: itemId };
+}
+
+export function auditionContactDate(row: MondayAuditionItem) {
+  return row.auditionDate ?? row.inquiryDate;
 }
 
 function splitName(name: string) {
@@ -137,7 +141,7 @@ export async function peopleProviders(input: StageInput) {
         const row = MondayAuditionItem.parse(record);
         return {
           ...mondayCandidate(row, source.id, 100),
-          contactDate: row.auditionDate ?? row.inquiryDate,
+          contactDate: auditionContactDate(row),
           context: 'Monday auditions',
         };
       },
@@ -153,6 +157,8 @@ export interface MappedPerson {
   roster: MondayRosterItem[];
   /** Same chronological order as roster, including merged rows per season. */
   bySeason: Map<MappedSeason, MondayRosterItem[]>;
+  /** Kept in worker memory. Only the audition writer consumes the notes. */
+  auditions: MondayAuditionItem[];
 }
 
 export interface PeopleResult {
@@ -233,6 +239,7 @@ export const peopleStage = defineStage({
           cluster,
           accounts: [],
           roster: [],
+          auditions: [],
           bySeason: new Map(),
         });
     }
@@ -243,6 +250,7 @@ export const peopleStage = defineStage({
       required(ordinals.get(row.boardId));
     const person = (key: ExternalKey) =>
       people.get(required(identity.clusterOf(key)).clusterId);
+    const auditionGroups = new Set<string>();
     for (const source of input.sources) {
       if (source.connector === 'choirgenius') {
         for await (const account of input.snapshot.read(
@@ -263,12 +271,23 @@ export const peopleStage = defineStage({
         )) {
           person(mondayKey(source.id, row.itemId))?.roster.push(row);
         }
+        for await (const row of input.snapshot.read(
+          source.id,
+          MondayRecords,
+          'monday.audition_item',
+        )) {
+          const applicant = person(mondayKey(source.id, row.itemId));
+          if (!applicant) continue;
+          applicant.auditions.push(row);
+          auditionGroups.add(row.groupTitle);
+        }
       }
     }
     const calendar = await mapSeasons(
       input,
       boards,
       required(input.sources[0]).id,
+      auditionGroups,
     );
     const season = (row: MondayRosterItem) =>
       required(calendar.boardSeasons.get(row.boardId));

@@ -1,6 +1,15 @@
 import { CommandNotFound, type ImportRegistry } from '@tactus/commands';
-import { importRunRequiresWipe, schema, type DbExecutor } from '@tactus/db';
-import type { ImportReviewQuery, ImportRunsQuery } from '@tactus/domain';
+import {
+  importReviewRevision,
+  importRunRequiresWipe,
+  schema,
+  type DbExecutor,
+} from '@tactus/db';
+import type {
+  ImportReviewClustersQuery,
+  ImportReviewQuery,
+  ImportRunsQuery,
+} from '@tactus/domain';
 import { and, desc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 
@@ -10,6 +19,7 @@ const {
   importRun: run,
   importDecision: decision,
   importReviewItem: item,
+  importReviewCluster: cluster,
 } = schema;
 
 export function firstRow<T>(rows: readonly T[]) {
@@ -216,15 +226,54 @@ export async function checkReviewIds(
   }
 }
 
+export async function readReviewClusters(
+  db: DbExecutor,
+  orgId: string,
+  runId: string,
+  { cursor, limit }: z.output<typeof ImportReviewClustersQuery>,
+) {
+  const scope = and(eq(cluster.orgId, orgId), eq(cluster.runId, runId));
+  if (cursor) {
+    firstRow(
+      await db
+        .select({ id: cluster.id })
+        .from(cluster)
+        .where(and(scope, eq(cluster.id, cursor))),
+    );
+  } else {
+    firstRow(
+      await db.select({ id: run.id }).from(run).where(runTarget(orgId, runId)),
+    );
+  }
+  const rows = await db
+    .select({
+      id: cluster.id,
+      clusterRevision: cluster.clusterRevision,
+      preview: cluster.preview,
+    })
+    .from(cluster)
+    .where(and(scope, cursor ? gt(cluster.id, cursor) : undefined))
+    .orderBy(cluster.id)
+    .limit(limit + 1);
+  return page(
+    rows.map(({ id, clusterRevision, preview }) => ({
+      ...preview,
+      id,
+      clusterRevision,
+    })),
+    limit,
+  );
+}
+
 export async function readReviews(
   db: DbExecutor,
   orgId: string,
   runId: string,
   { cursor, limit, kind, status }: z.output<typeof ImportReviewQuery>,
 ) {
-  const { profileId } = firstRow(
+  const { profileId, runStatus } = firstRow(
     await db
-      .select({ profileId: run.profileId })
+      .select({ profileId: run.profileId, runStatus: run.status })
       .from(run)
       .where(runTarget(orgId, runId)),
   );
@@ -274,7 +323,7 @@ export async function readReviews(
     )
     .orderBy(item.sortKey, item.id)
     .limit(limit + 1);
-  return page(
+  const result = page(
     rows.map(
       ({ hasDecision, decidedValue, proposal, defaultValue, ...row }) => ({
         ...row,
@@ -287,4 +336,12 @@ export async function readReviews(
     ),
     limit,
   );
+  // orgRead takes one repeatable-read snapshot for the items and their pass.
+  return {
+    ...result,
+    reviewRevision:
+      runStatus === 'awaiting_review'
+        ? await importReviewRevision(db, orgId, runId)
+        : null,
+  };
 }

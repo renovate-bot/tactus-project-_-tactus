@@ -8,12 +8,14 @@ import {
 import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ExternalKey,
+  externalKeyId,
   ImportRunUploads,
+  type ImportClusterPreview,
   type ProfilePreset,
 } from '@tactus/domain';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
-import { canonicalJson } from './canonical.ts';
+import { configuredLeaveValue } from '../leave-value.ts';
 import type { RecordSchemas } from './connector.ts';
 import {
   createDecisionCollector,
@@ -44,16 +46,15 @@ import type {
 const { importRun, importProfile, importSource, importDecision, externalRef } =
   schema;
 
-interface MappingState extends Pick<StageInput, 'org' | 'importedAt'> {
+interface MappingState extends Pick<
+  StageInput,
+  'org' | 'importedAt' | 'leaveValue'
+> {
   uploads: ReadonlyMap<string, string>;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
   decisions: readonly StoredDecision[];
   refs: ExternalRefLookup;
-}
-
-function refKey(key: ExternalKey): string {
-  return canonicalJson([key.sourceId.toLowerCase(), key.type, key.id]);
 }
 
 async function readMappingState(
@@ -133,8 +134,17 @@ async function readMappingState(
           createdInRunId: externalRef.createdInRunId,
           createdAsAlias: externalRef.createdAsAlias,
           personPrimary: externalRef.personPrimary,
+          eventStatus: schema.event.status,
         })
         .from(externalRef)
+        .leftJoin(
+          schema.event,
+          and(
+            eq(externalRef.entityType, 'event'),
+            eq(schema.event.orgId, externalRef.orgId),
+            eq(schema.event.id, externalRef.entityId),
+          ),
+        )
         .where(
           and(
             eq(externalRef.orgId, orgId),
@@ -143,7 +153,7 @@ async function readMappingState(
         );
 
       for (const ref of refs) {
-        const key = refKey(ref);
+        const key = externalKeyId(ref);
 
         if (targets.has(key)) {
           throw new ImportError('internal');
@@ -157,6 +167,9 @@ async function readMappingState(
             createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
             createdAsAlias: ref.createdAsAlias,
             personPrimary: ref.personPrimary,
+            ...(ref.eventStatus === 'cancelled' && {
+              eventCancelled: true as const,
+            }),
           }),
         );
       }
@@ -174,7 +187,7 @@ async function readMappingState(
           return undefined;
         }
 
-        return targets.get(refKey(parsed.data));
+        return targets.get(externalKeyId(parsed.data));
       },
     };
 
@@ -182,8 +195,14 @@ async function readMappingState(
       run.orgName !== null && run.timeZone !== null
         ? { name: run.orgName, timeZone: run.timeZone }
         : await getOrg(db);
+    const leaveValue =
+      run.preset === 'cantori' ||
+      sources.some((source) => source.connector === 'choirgenius')
+        ? await configuredLeaveValue(db, orgId)
+        : null;
     return {
       org: Object.freeze({ name, timeZone }),
+      ...(leaveValue && { leaveValue }),
       importedAt: run.importedAt,
       uploads: new Map(Object.entries(ImportRunUploads.parse(run.uploads))),
       preset: run.preset,
@@ -293,6 +312,7 @@ export async function runMapping(
     const decisions = createDecisionCollector(state.decisions);
     const completed = new Map<string, unknown>();
     const writes: StagedWrite[] = [];
+    const reviewClusters: ImportClusterPreview[] = [];
     const planned = new Map<string, number>();
     const dropped = new Map<string, number>();
 
@@ -305,6 +325,7 @@ export async function runMapping(
       const input: StageInput = {
         orgId,
         org: state.org,
+        ...(state.leaveValue && { leaveValue: state.leaveValue }),
         importedAt: state.importedAt,
         preset: state.preset,
         sources: state.sources,
@@ -316,6 +337,12 @@ export async function runMapping(
           if (!active || !stage.kinds.includes(kind))
             throw new ImportError('internal');
           return decisions.savedDecision(kind, key, subject);
+        },
+
+        wouldReopen(kind, key) {
+          if (!active || !stage.kinds.includes(kind))
+            throw new ImportError('internal');
+          return decisions.wouldReopen(kind, key);
         },
 
         decide(kind, options) {
@@ -342,6 +369,9 @@ export async function runMapping(
             planned.set(type, (planned.get(type) ?? 0) + 1);
           }
         }
+        for (const cluster of result.reviewClusters ?? []) {
+          reviewClusters.push(cluster);
+        }
 
         for (const [kind, count] of Object.entries(result.dropped ?? {})) {
           dropped.set(kind, (dropped.get(kind) ?? 0) + count);
@@ -364,6 +394,7 @@ export async function runMapping(
         mappingId: args.mappingId,
         org: state.org,
         items,
+        reviewClusters,
         ...(entityTypes && { planned: Object.fromEntries(planned) }),
         ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },

@@ -16,6 +16,7 @@ export {
   createOrgCommand,
   CreateOrgInput,
   DEFAULT_ORG_SETTINGS,
+  lockLeaveSettings,
   updateOrg,
   updateOrgCommand,
   UpdateOrgInput,
@@ -33,6 +34,7 @@ export {
 } from './org-persons.ts';
 export { createPerson, createPersonCommand } from './persons.ts';
 export { operatorOnly } from './policies.ts';
+export { tenantOf } from './profile.ts';
 export {
   setPolicyBinding,
   setPolicyBindingCommand,

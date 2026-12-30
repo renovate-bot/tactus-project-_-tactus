@@ -8,11 +8,13 @@ import type {
 import type { schema } from '@tactus/db';
 import type {
   ExternalKey,
+  ImportClusterPreview,
   ImportRunCounts,
   ProfilePreset,
 } from '@tactus/domain';
 import type { ObjectStore } from '@tactus/object-store';
 import type { z } from 'zod';
+import type { LeaveValue } from '../leave-value.ts';
 import type { SnapshotReader } from './snapshot.ts';
 
 export type { EntityWriter, PlannedWrite } from '@tactus/commands';
@@ -33,6 +35,8 @@ export interface ExternalRefTarget {
   readonly createdAsAlias?: boolean;
   /** This was the last committed primary key of the retained person. */
   readonly personPrimary?: boolean;
+  /** A bound event may have been cancelled since the schedule batch committed. */
+  readonly eventCancelled?: true;
 }
 
 export interface ExternalRefLookup {
@@ -49,6 +53,8 @@ export interface ReviewKind<P, V> {
   sourceIds?(value: V): readonly string[];
   /** Restrict submissions to the choices available on this review item. */
   valueFor?: (defaultValue: unknown, proposal: unknown) => z.ZodType<V>;
+  /** A stale choice with identity consequences needs explicit review. */
+  reopenOnChange?(value: unknown): boolean;
   /** Validate all effective values for this kind together, including defaults. */
   valueSet?: z.ZodType<V[]>;
 }
@@ -68,6 +74,7 @@ export interface DecideOptions<P, V> {
 export interface StageInput {
   orgId: string;
   org: Readonly<{ name: string; timeZone: string }>;
+  readonly leaveValue?: LeaveValue;
   /** Frozen across preview, decision changes and every commit retry. */
   importedAt: Temporal.Instant;
   preset: ProfilePreset;
@@ -83,6 +90,10 @@ export interface StageInput {
     subject: unknown,
   ): V | undefined;
 
+  /** Would discarding this answer require review, even if its facts changed?
+   * This check never returns a stale answer. */
+  wouldReopen?<P, V>(kind: ReviewKind<P, V>, subjectKey: string): boolean;
+
   prior<T>(stage: string, schema?: z.ZodType<T>): T;
 
   refs: ExternalRefLookup;
@@ -90,6 +101,7 @@ export interface StageInput {
 
 export interface StageResult {
   writes: PlannedWrite[];
+  reviewClusters?: readonly ImportClusterPreview[];
   data?: unknown;
   dropped?: ImportRunCounts['dropped'];
 }

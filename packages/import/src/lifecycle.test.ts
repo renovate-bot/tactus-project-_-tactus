@@ -34,7 +34,7 @@ import {
   defineStage,
   identityStage,
   importFlagsFromEnv,
-  peopleStages,
+  importMapping,
 } from './index.ts';
 import { candidate } from './identity/testing.ts';
 import { failure } from './jobs/errors.ts';
@@ -1445,6 +1445,7 @@ dbTest(
       'import_source',
       'import_run',
       'import_review_item',
+      'import_review_cluster',
       'import_decision',
       'audit_log',
       'domain_event',
@@ -1482,15 +1483,15 @@ dbTest(
   },
 );
 
-test('the API and people worker share every review schema, task and cross-item rule', () => {
+test('the API and import worker share every review schema, task and cross-item rule', () => {
   const registration = defaultImportRegistration();
   const api = importSchemaRegistry(registration);
   const worker = createImportRegistry({
-    stages: peopleStages,
+    stages: importMapping.stages,
     flags: registration.flags,
   });
   expect(registration.stages.flatMap((stage) => stage.kinds)).toEqual(
-    peopleStages.flatMap((stage) => stage.kinds),
+    importMapping.stages.flatMap((stage) => stage.kinds),
   );
   expect(api.tasks).toEqual(worker.tasks);
   expect(api.decisions).toEqual(worker.decisions);
