@@ -1,10 +1,11 @@
 import { schema, uuidv7 } from '@tactus/db';
-import type {
-  ExternalKey,
-  ImportEntityCounts,
-  ImportRunCounts,
+import {
+  externalKeyId,
+  type ExternalKey,
+  type ImportEntityCounts,
+  type ImportRunCounts,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -65,20 +66,48 @@ async function findRef(
   return row;
 }
 
+async function lockRefs(
+  tx: CommandTx,
+  orgId: string,
+  refs: CompiledImportWrite['refs'],
+  locked: Map<string, string>,
+): Promise<void> {
+  // Lock new references in input order, including repeated keys.
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select r.entity_id as id
+    from unnest(
+      ${sql.param(refs.map(([, key]) => key.sourceId))}::uuid[],
+      ${sql.param(refs.map(([, key]) => key.type))}::text[],
+      ${sql.param(refs.map(([, key]) => key.id))}::text[]
+    ) with ordinality as k(source_id, external_type, external_id, pos)
+    join ${externalRef} r on r.source_id=k.source_id
+      and r.external_type=k.external_type and r.external_id=k.external_id
+    where r.org_id=${orgId}
+    order by k.pos for share of r
+  `);
+  if (rows.length !== refs.length) commitConflict();
+  for (const [index, [, key]] of refs.entries()) {
+    const target = rows[index];
+    if (!target) commitConflict();
+    locked.set(externalKeyId(key), target.id);
+  }
+}
+
 async function resolveRefs(
   tx: CommandTx,
   orgId: string,
   refs: CompiledImportWrite['refs'],
+  locked = new Map<string, string>(),
 ): Promise<Record<string, string>> {
+  if (!refs.length) return {};
+  const pending = refs.filter(([, key]) => !locked.has(externalKeyId(key)));
+  if (pending.length) await lockRefs(tx, orgId, pending, locked);
+
   const resolved = new Map<string, string>();
-
   for (const [name, key] of refs) {
-    if (resolved.has(name)) commitConflict();
-
-    const target = await findRef(tx, orgId, key);
-    if (target === undefined) commitConflict();
-
-    resolved.set(name, target.entityId);
+    const id = locked.get(externalKeyId(key));
+    if (id === undefined || resolved.has(name)) commitConflict();
+    resolved.set(name, id);
   }
 
   return Object.fromEntries(resolved);
@@ -275,13 +304,18 @@ export async function commitBatch(
   if (first === undefined) commitConflict();
 
   let stage = first.stage;
+  let lockedRefs: Map<string, string> | undefined;
 
   // Sequential execution makes earlier writes visible to later refs
   // within this transaction, including across stage boundaries.
   for (const write of writes) {
     if (write.stage !== first.stage) stage = 'mixed';
 
-    const refs = await resolveRefs(tx, orgId, write.refs);
+    // FOR SHARE protects against other transactions. Our own writers can
+    // change bindings, so reuse IDs only across consecutive opt-in writes.
+    if (write.writer.preservesExternalRefs) lockedRefs ??= new Map();
+    else lockedRefs = undefined;
+    const refs = await resolveRefs(tx, orgId, write.refs, lockedRefs);
     const keys = writeKeys(write);
     const entityType = write.writer.entityType;
 

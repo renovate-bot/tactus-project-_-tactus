@@ -388,6 +388,54 @@ describe.each(CASES)('$command.type', (c) => {
 });
 
 describe('rejections', () => {
+  dbTest(
+    'imports reject foreign parents first, while direct marks check event eligibility first',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      const local = { orgPersonId: A_BASS, eventId: SPRING.rehearsal1 };
+      const mark = { ...local, attendanceValueDefId: V.present };
+      for (const foreign of [
+        { orgPersonId: B_LIN },
+        { eventId: ORG_B_EVENTS.spring.rehearsal1 },
+      ]) {
+        await expect(
+          run(pool, importRsvpCommand, { ...local, ...foreign, value: 'yes' }),
+        ).rejects.toBeInstanceOf(CommandNotFound);
+        await expect(
+          run(pool, importAttendanceCommand, { ...mark, ...foreign }),
+        ).rejects.toBeInstanceOf(CommandNotFound);
+      }
+      await expect(
+        run(pool, importAttendanceCommand, {
+          ...local,
+          attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present,
+        }),
+      ).rejects.toBeInstanceOf(CommandNotFound);
+      for (const [eventId, code] of [
+        [WINTER.cancelledRehearsal, 'event_cancelled'],
+        [ORG_A_EVENTS.social, 'event_not_attendance_tracked'],
+      ]) {
+        await expect(
+          run(pool, importAttendanceCommand, { ...mark, eventId }),
+        ).rejects.toMatchObject({ code, status: 409 });
+        for (const foreign of [
+          { orgPersonId: B_LIN },
+          { attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present },
+        ]) {
+          const invalid = { ...mark, eventId, ...foreign };
+          await expect(
+            run(pool, importAttendanceCommand, invalid),
+          ).rejects.toBeInstanceOf(CommandNotFound);
+          await expect(
+            run(pool, recordAttendanceCommand, { ...invalid, source: 'admin' }),
+          ).rejects.toMatchObject({ code, status: 409 });
+        }
+      }
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
   const cases: [string, CommandDefinition, Record<string, unknown>, string][] =
     [
       [
@@ -715,22 +763,22 @@ describe('last writer wins (invariant 34)', () => {
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
       expect(
-        await outcome(pool, importRsvpCommand, {
+        await run(pool, importRsvpCommand, {
           orgPersonId: A_LIN,
           eventId: WINTER.rehearsal1,
           value: 'no',
         }),
-      ).toBe('superseded');
+      ).toEqual({ outcome: 'superseded' });
       expect((await rsvpOf(migrator, A_LIN, WINTER.rehearsal1))?.source).toBe(
         'self',
       );
       expect(
-        await outcome(pool, importRsvpCommand, {
+        await run(pool, importRsvpCommand, {
           orgPersonId: A_LIN,
           eventId: SPRING.rehearsal1,
           value: 'maybe',
         }),
-      ).toBe('applied');
+      ).toEqual({ outcome: 'applied' });
       expect(
         await outcome(pool, recordRsvpCommand, {
           orgPersonId: A_LIN,
@@ -747,13 +795,13 @@ describe('last writer wins (invariant 34)', () => {
         eventId: SPRING.rehearsal4,
         attendanceValueDefId: V.present,
       };
-      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
-        'applied',
-      );
+      expect(await run(pool, importAttendanceCommand, mark)).toEqual({
+        outcome: 'applied',
+      });
       const before = await snapshot(migrator);
-      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
-        'unchanged',
-      );
+      expect(await run(pool, importAttendanceCommand, mark)).toEqual({
+        outcome: 'unchanged',
+      });
       expect(await snapshot(migrator)).toEqual(before);
       const end = SYNTHETIC_EVENTS.find(
         (e) => e.id === SPRING.rehearsal4,

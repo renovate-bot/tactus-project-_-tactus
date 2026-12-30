@@ -1087,6 +1087,155 @@ describe('commit and replay', () => {
   );
 
   dbTest(
+    'each write resolves ordered, repeated keys and new aliases under share locks',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const plan = await f.accepted();
+      const first = required(plan.writes);
+      const second = required(plan.writes, 1);
+      const child = required(plan.writes, 2);
+      // Equal IDs in different namespaces must remain distinct, including
+      // punctuation that has a special meaning inside PostgreSQL arrays.
+      const id = 'synthetic,{"quoted"}';
+      const a = { ...keyOf(first), id };
+      const b = { ...keyOf(second), id };
+      const alias = { ...a, type: 'fake.alias' };
+      const parents = [
+        { ...first, key: a, aliases: [alias] },
+        { ...second, key: b },
+      ];
+      const refs = { second: b, alias, first: a, again: b };
+      const missing = { ...a, sourceId: f.id() };
+      await expectConflict(
+        f.commit(
+          {
+            ...plan,
+            writes: [...parents, { ...child, refs: { ...refs, missing } }],
+          },
+          { batchSize: 3 },
+        ),
+      );
+      expect(await f.state()).toEqual({ parents: [], refs: [] });
+
+      const write = vi.fn<typeof fakeWriter.write>((tx, ctx, args) =>
+        fakeWriter.write(tx, ctx, args),
+      );
+      await f.commit(
+        { ...plan, writes: [...parents, { ...child, refs }] },
+        { batchSize: 3, writers: [{ ...fakeWriter, write }] },
+      );
+      const state = await f.state();
+      const target = (type: string) =>
+        required(state.refs.filter((r) => r.externalType === type)).entityId;
+      expect(target(a.type)).not.toBe(target(b.type));
+      expect(required(write.mock.calls, 2)[2].refs).toEqual({
+        second: target(b.type),
+        alias: target(a.type),
+        first: target(a.type),
+        again: target(b.type),
+      });
+      // A new command reads the persisted bindings again. A competing
+      // transaction cannot change either key while its writer is active.
+      const checkLocks: typeof fakeWriter = {
+        ...fakeWriter,
+        async write(tx, ctx, args) {
+          for (const type of [a.type, b.type, alias.type]) {
+            await expect(
+              f.tenant((other) =>
+                other
+                  .select({ id: externalRef.id })
+                  .from(externalRef)
+                  .where(
+                    and(
+                      eq(externalRef.orgId, f.orgId),
+                      eq(externalRef.externalType, type),
+                    ),
+                  )
+                  .for('update', { noWait: true }),
+              ),
+            ).rejects.toMatchObject({ cause: { code: '55P03' } });
+          }
+          return fakeWriter.write(tx, ctx, args);
+        },
+      };
+      await f.commit(
+        { ...plan, writes: [{ ...child, refs }] },
+        { writers: [checkLocks] },
+      );
+    },
+  );
+
+  dbTest(
+    'consecutive grid writes reuse locked IDs until a writer can change an alias',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const plan = await f.accepted();
+      const parent = required(plan.writes);
+      const key = keyOf(parent);
+      const alias = required(parent.aliases ?? []);
+      const seen: { refs: Record<string, string>; queries: number }[] = [];
+      const grid: EntityWriter<unknown> = {
+        ...fakeWriter,
+        op: 'fake.grid',
+        natural: true,
+        preservesExternalRefs: true,
+        write(tx, _ctx, { refs }) {
+          // Count reference queries after the first cell has locked its key.
+          const queries = vi.spyOn(tx, 'execute').mock.calls.length;
+          seen.push({ refs, queries });
+          return Promise.resolve({ id: f.id(), outcome: 'unchanged' });
+        },
+      };
+      const cell = {
+        stage: parent.stage,
+        op: grid.op,
+        input: parent.input,
+        key: null,
+        refs: { parent: key },
+      };
+      const mixed = { ...cell, refs: { alias, parent: key, again: alias } };
+      await f.commit(
+        { ...plan, writes: [parent, cell, mixed, mixed] },
+        { writers: [fakeWriter, grid], batchSize: 4 },
+      );
+      const state = await f.state();
+      const { id } = required(state.parents);
+      expect(seen).toEqual([
+        { refs: { parent: id }, queries: 0 },
+        { refs: { alias: id, parent: id, again: id }, queries: 1 },
+        { refs: { alias: id, parent: id, again: id }, queries: 1 },
+      ]);
+
+      const remove: EntityWriter<unknown> = {
+        ...fakeWriter,
+        op: 'fake.remove',
+        natural: true,
+        async write(tx) {
+          await tx
+            .delete(externalRef)
+            .where(
+              and(
+                eq(externalRef.orgId, f.orgId),
+                eq(externalRef.sourceId, alias.sourceId),
+                eq(externalRef.externalType, alias.type),
+                eq(externalRef.externalId, alias.id),
+              ),
+            );
+          return { id, outcome: 'updated' };
+        },
+      };
+      await expectConflict(
+        f.commit(
+          { ...plan, writes: [mixed, { ...cell, op: remove.op }, mixed] },
+          { writers: [grid, remove], batchSize: 3 },
+        ),
+      );
+      expect(await f.state()).toEqual(state);
+      expect(await f.batches()).toHaveLength(1);
+    },
+  );
+
+  dbTest(
     'a missing reference rolls back its entire batch and permits resume',
     async ({ freshDb }) => {
       const f = await fixture(freshDb);

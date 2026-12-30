@@ -4,8 +4,8 @@ import {
   configureAttendancePolicy,
   createAttendanceValueDef,
   createRosterStateDef,
-  importAttendance,
-  importRsvp,
+  importAttendanceCell,
+  importRsvpCell,
   lockLeaveSettings,
   recordRosterHistory,
   setRosterEventOverride,
@@ -13,8 +13,8 @@ import {
   updateAttendanceValueDef,
   updateOrgSettings,
   updateRosterStateDef,
+  type CellWriteResult,
   type CommandTx,
-  type WriteOutcome,
 } from '@tactus/commands';
 import { getOrgSettings, schema } from '@tactus/db';
 import {
@@ -136,18 +136,19 @@ async function defaultLeaveCandidate(
   return candidate;
 }
 
-// The command owns arbitration. The worker only translates its outcome into
-// import counts and obtains the row ID required by the batch writer contract.
+// Count against the original read even if a concurrent write won the insert.
+// Only applied writes guarantee the ID. An unlocked read can go stale.
 async function result(
   tx: CommandTx,
   table: typeof rsvp | typeof attendance,
   where: ReturnType<typeof cell>,
   existingId: string | undefined,
-  outcome: WriteOutcome,
+  write: CellWriteResult,
 ) {
+  if (write.outcome === 'applied') return recorded(write.id, existingId);
   const [row] = await tx.select({ id: table.id }).from(table).where(where);
   if (!row) throw new CommandNotFound();
-  return recorded(row.id, existingId, outcome === 'applied' ? undefined : true);
+  return recorded(row.id, existingId, true);
 }
 
 export const attendanceWriters: readonly EntityWriter<unknown>[] = [
@@ -250,6 +251,7 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     op: 'rsvp.import',
     entityType: 'rsvp',
     natural: true,
+    preservesExternalRefs: true,
     input: RecordRsvpInput.pick({ value: true }).strict(),
     async write(tx, ctx, { input, refs }) {
       const ids = resolve(personEvent, refs);
@@ -261,14 +263,15 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
       // Retrying a prior batch must not move the original import instant.
       if (current?.source === 'import' && current.value === input.value)
         return { id: current.id, outcome: 'unchanged' };
-      const { outcome } = await importRsvp(tx, ctx, { ...ids, ...input });
-      return result(tx, rsvp, where, current?.id, outcome);
+      const write = await importRsvpCell(tx, ctx, { ...ids, ...input });
+      return result(tx, rsvp, where, current?.id, write);
     },
   }),
   defineWriter({
     op: 'attendance.import',
     entityType: 'attendance',
     natural: true,
+    preservesExternalRefs: true,
     input: z.strictObject({}),
     async write(tx, ctx, { refs }) {
       const ids = resolve(markRefs, refs);
@@ -288,8 +291,8 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
         current.valueId === ids.attendanceValueDefId
       )
         return { id: current.id, outcome: 'unchanged' };
-      const { outcome } = await importAttendance(tx, ctx, ids);
-      return result(tx, attendance, where, current?.id, outcome);
+      const write = await importAttendanceCell(tx, ctx, ids);
+      return result(tx, attendance, where, current?.id, write);
     },
   }),
 ];
