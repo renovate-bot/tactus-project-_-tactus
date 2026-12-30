@@ -1,6 +1,7 @@
 // Import contracts (ADR-024, domain model §10).
 // The database mirrors the value lists in literal CHECK constraints.
 import { z } from 'zod';
+import { IMPORT_RUN_STATUSES, type ImportRunStatus } from './import-wizard.ts';
 
 export const CONNECTOR_KINDS = ['choirgenius', 'monday'] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
@@ -17,26 +18,13 @@ export const CONNECTION_STATUSES = [
 ] as const;
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
 
-export const IMPORT_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-  'committed',
-  'failed',
-  'cancelled',
-] as const;
-export type ImportRunStatus = (typeof IMPORT_RUN_STATUSES)[number];
-
-export const ACTIVE_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-] as const satisfies readonly ImportRunStatus[];
-export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
+export {
+  ACTIVE_RUN_STATUSES,
+  IMPORT_RUN_STATUSES,
+  canTransitionImportRun,
+  type ActiveRunStatus,
+  type ImportRunStatus,
+} from './import-wizard.ts';
 
 export const IMPORT_RUN_MODES = ['initial', 'replay'] as const;
 export type ImportRunMode = (typeof IMPORT_RUN_MODES)[number];
@@ -195,6 +183,10 @@ export type ImportReviewCounts = z.infer<typeof ImportReviewCounts>;
 /** Entity table names and registered review kinds are the respective keys. */
 export const ImportRunCounts = z.strictObject({
   entities: z.record(z.string(), ImportEntityCounts),
+  /** Planned writes per entity table. Only commit can report their outcomes. */
+  planned: z
+    .record(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/), count)
+    .optional(),
   reviews: z.record(z.string(), ImportReviewCounts),
   /** Source record counts with no product equivalent, keyed by record kind. */
   dropped: z.record(z.string().regex(/^[a-z]+\.[a-z_]+$/), count).optional(),
@@ -248,10 +240,17 @@ export const SetImportSourceSecretInput = ImportSourceInput.extend({
 export type SetImportSourceSecretInput = z.infer<
   typeof SetImportSourceSecretInput
 >;
-export const StartImportRunInput = z.strictObject({
-  mode: z.enum(IMPORT_RUN_MODES),
-  autoCommit: z.boolean(),
-});
+export const StartImportRunInput = z
+  .strictObject({
+    mode: z.enum(IMPORT_RUN_MODES),
+    autoCommit: z.boolean(),
+    wipe: z.boolean().default(false),
+    confirmSlug: z.string().optional(),
+  })
+  .refine(({ wipe, mode }) => !wipe || mode === 'replay', {
+    path: ['mode'],
+    error: 'Wiping requires replay mode',
+  });
 export type StartImportRunInput = z.infer<typeof StartImportRunInput>;
 export const ImportRunInput = z.strictObject({ runId });
 export type ImportRunInput = z.infer<typeof ImportRunInput>;
@@ -271,21 +270,3 @@ export const ResetImportDecisionsInput = ImportRunInput.extend({
 export type ResetImportDecisionsInput = z.infer<
   typeof ResetImportDecisionsInput
 >;
-
-const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
-  queued: ['fetching', 'cancelled'],
-  fetching: ['mapping', 'cancelled', 'failed'],
-  mapping: ['awaiting_review', 'cancelled', 'failed'],
-  awaiting_review: ['mapping', 'committing', 'cancelled'],
-  committing: ['committed', 'failed'],
-  committed: [],
-  failed: [],
-  cancelled: [],
-};
-
-export function canTransitionImportRun(
-  from: ImportRunStatus,
-  to: ImportRunStatus,
-): boolean {
-  return transitions[from].includes(to);
-}

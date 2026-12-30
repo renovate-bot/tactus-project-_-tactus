@@ -131,7 +131,11 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 | `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
 | `POST /runs/{runId}/cancel` | `cancelImportRun` | 202 before commit begins |
 
-**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
+To [wipe and re-import](../../packages/import/README.md#wipe-and-re-import), send `mode: "replay"`, `wipe: true`, the exact org slug as `confirmSlug` and the usual `autoCommit` flag. A missing or incorrect slug returns `confirm_mismatch` (422). A live org returns `org_not_in_evaluation` (409). A wipe without a committed run or a failed run that committed batches returns `nothing_to_replay` (409); starting without a wipe when either exists returns `wipe_required` (409). Run details and summaries include `wipe` and `wipedAt`. The `requiresWipe` flag identifies the runs that require a wipe before retrying. A non-null `wipedAt` means the purge has committed, even if remapping requires another review.
+
+**Credentials are write-only.** Send `{ username, password, expectedBaseUrl }` for ChoirGenius or `{ token }` for Monday. The wizard sends the ChoirGenius site shown on the credential form as `expectedBaseUrl`. Older callers can omit that field. If the source now points to a different origin, the API returns `source_changed` (409) before writing a secret or queuing a check. Reload the source and verify its site before retrying.
+
+Only the credentials go to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
 
 Source deletion checks the prior credential reference under the same lock. If an admin added or replaced credentials in the meantime, deletion returns `invalid_config` (422) and keeps the source. Reload before retrying.
 
@@ -148,6 +152,8 @@ Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor
 The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. The read-only `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. Omit this item from decision submissions.
 
 Submit related `structure.season` edits together so the final names are unique and dates do not overlap. A ChoirGenius label or subgroup with `proposal.value.invalidName` requires an explicit rename or drop. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
+
+During `awaiting_review`, `getImportRun` reports planned writes by entity type in `counts.planned`. Pending decisions use their defaults until the next mapping pass. An empty object means the plan has no writes. Older previews can omit this field. After commit, `counts.entities` reports created, updated and unchanged totals by entity type.
 
 ## The worker
 

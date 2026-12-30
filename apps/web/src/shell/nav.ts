@@ -1,3 +1,4 @@
+import { m as imports } from '../features/import/messages.ts';
 import {
   attendanceReportAccess,
   pipelineAccess,
@@ -19,6 +20,7 @@ export interface NavItem {
   requires: Requirement | null;
   group: 'main' | 'reports' | 'admin';
   order: number;
+  descendants?: boolean;
 }
 
 export const navItems: readonly NavItem[] = [
@@ -45,6 +47,15 @@ export const navItems: readonly NavItem[] = [
     requires: 'schedule:read',
     group: 'main',
     order: 20,
+  },
+  {
+    id: 'import',
+    to: '/o/$orgSlug/admin/import',
+    label: imports.title,
+    requires: 'admin:write',
+    group: 'admin',
+    order: 40,
+    descendants: true,
   },
   {
     id: 'outbox',

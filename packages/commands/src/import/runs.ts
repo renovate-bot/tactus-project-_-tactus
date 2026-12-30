@@ -1,4 +1,4 @@
-import { getOrg, schema, uuidv7 } from '@tactus/db';
+import { getOrg, importRunRequiresWipe, schema, uuidv7 } from '@tactus/db';
 import {
   IMPORT_RUN_STATUSES,
   IMPORT_ERROR_CODES,
@@ -108,7 +108,11 @@ export async function transition(
   assertImportTransition(from, to);
   if (
     (to === 'failed') !== (errorCode !== undefined) ||
-    (to === 'committed') !== (counts !== undefined)
+    (to === 'committed') !== (counts !== undefined) ||
+    (to === 'committed' && row.wipe && !row.wipedAt) ||
+    (from === 'committing' &&
+      to === 'awaiting_review' &&
+      (!row.wipe || !row.wipedAt || !(await pending(tx, row))))
   )
     throw new CommandMisuseError('invalid_import_transition');
   if (to === 'committing' || to === 'committed') {
@@ -146,11 +150,23 @@ export const startImportRunCommand = defineCommand({
   scope: 'org',
   input: StartImportRunInput,
   authorize: administerOrg,
-  async handler(tx, ctx, { mode, autoCommit }) {
+  async handler(tx, ctx, { mode, autoCommit, wipe, confirmSlug }) {
     await requireEvaluation(tx);
     const orgId = tenantOf(ctx);
     if (ctx.actor.kind !== 'person') throw new CommandForbidden();
+    // requireEvaluation holds a share lock on this tenant's org row.
+    const { slug, name, timeZone } = await getOrg(tx);
+    if (wipe && confirmSlug !== slug)
+      throw new CommandRejected('confirm_mismatch', { status: 422 });
     const profile = await idleProfile(tx, orgId);
+    // Capture predecessors under the profile lock, even with tied timestamps.
+    const previous = await tx
+      .select({ id: run.id, requiresWipe: importRunRequiresWipe(tx) })
+      .from(run)
+      .where(eq(run.orgId, orgId));
+    const requiresWipe = previous.some((row) => row.requiresWipe);
+    if (wipe && !requiresWipe) throw new CommandRejected('nothing_to_replay');
+    if (!wipe && requiresWipe) throw new CommandRejected('wipe_required');
     if (!profile) throw new CommandRejected('no_sources');
     const sources = await tx
       .select()
@@ -161,15 +177,10 @@ export const startImportRunCommand = defineCommand({
     for (const row of sources) enabledConfig(ctx, orgId, row.connector);
     if (sources.some((s) => !s.secretRef))
       throw new CommandRejected('credentials_missing');
-    // Capture the exact preceding runs under the profile lock. A cancelled
-    // successor still retires their snapshots, even with identical timestamps.
-    const previous = await tx
-      .select({ id: run.id })
-      .from(run)
-      .where(eq(run.orgId, orgId));
-    for (const prior of previous) await enqueue(tx, ctx, prior.id, 'cleanup');
-    // requireEvaluation holds a share lock on this tenant's org row.
-    const { name, timeZone } = await getOrg(tx);
+    // A wipe retires earlier snapshots only after its transaction succeeds.
+    if (!wipe) {
+      for (const prior of previous) await enqueue(tx, ctx, prior.id, 'cleanup');
+    }
     const runId = uuidv7(ctx.clock);
     await tx.insert(run).values({
       id: runId,
@@ -181,11 +192,12 @@ export const startImportRunCommand = defineCommand({
       startedAt: ctx.now,
       mode,
       autoCommit,
+      wipe,
       status: 'queued',
       progress: { phase: 'queued', done: 0 },
       counts: { reviews: {}, entities: {} },
     });
-    await tx.emit({ type: 'import.run_started', runId, mode });
+    await tx.emit({ type: 'import.run_started', runId, mode, wipe });
     await enqueue(tx, ctx, runId, 'fetch');
     return { runId };
   },
@@ -207,7 +219,11 @@ export const cancelImportRunCommand = defineCommand({
   authorize: administerOrg,
   async handler(tx, ctx, { runId }) {
     const row = await lockedRun(tx, ctx, runId);
-    if (!canTransitionImportRun(row.status, 'cancelled'))
+    // A second review after a wipe is already past the start of commit.
+    if (
+      row.wipedAt !== null ||
+      !canTransitionImportRun(row.status, 'cancelled')
+    )
       throw new CommandRejected('run_not_cancellable');
     await transition(tx, ctx, row, 'cancelled');
   },

@@ -50,7 +50,13 @@ export const ImportCredentials = {
   }),
 } satisfies Record<ConnectorKind, z.ZodType>;
 export const ImportCredentialsBody = z.union([
-  ImportCredentials.choirgenius,
+  ImportCredentials.choirgenius.extend({
+    expectedBaseUrl: ChoirGeniusConfig.shape.baseUrl.optional().meta({
+      description:
+        'Reject the save if the source no longer points to this ChoirGenius site.',
+      writeOnly: true,
+    }),
+  }),
   ImportCredentials.monday,
 ]);
 
@@ -60,6 +66,10 @@ export const ImportRunSummary = z.strictObject({
   status: z.enum(IMPORT_RUN_STATUSES),
   mode: z.enum(IMPORT_RUN_MODES),
   autoCommit: z.boolean(),
+  wipe: z.boolean(),
+  wipedAt: instant.nullable(),
+  /** A committed run, or a failure with a committed batch that still exists. */
+  requiresWipe: z.boolean().optional(),
   startedAt: instant,
   finishedAt: instant.nullable(),
   errorCode: z.enum(IMPORT_ERROR_CODES).nullable(),

@@ -13,6 +13,11 @@ import {
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { ImportIndex } from './features/import/Frame.tsx';
+import { Sources } from './features/import/Sources.tsx';
+import { History } from './features/import/History.tsx';
+import { RunPage } from './features/import/RunPage.tsx';
+import { m as imports } from './features/import/messages.ts';
 import { attendanceReportAccess, pipelineAccess } from './org/access.ts';
 import { reports, policy } from './reports/messages.ts';
 import { AttendancePolicyPage } from './routes/AttendancePolicyPage.tsx';
@@ -227,6 +232,41 @@ const eventRoute = createRoute({
   staticData: { title: schedule.event },
 });
 
+const importRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/import',
+  beforeLoad: requireCapability('admin:write'),
+});
+const importIndex = createRoute({
+  getParentRoute: () => importRoute,
+  path: '/',
+  component: ImportIndex,
+  staticData: { title: imports.title },
+});
+const importSources = createRoute({
+  getParentRoute: () => importRoute,
+  path: 'sources',
+  component: Sources,
+  staticData: { title: imports.sources },
+});
+const importHistory = createRoute({
+  getParentRoute: () => importRoute,
+  path: 'history',
+  component: History,
+  staticData: { title: imports.history },
+});
+const importRun = createRoute({
+  getParentRoute: () => importRoute,
+  path: 'runs/$runId',
+  component: RunPage,
+  staticData: { title: imports.run },
+});
+const importReview = createRoute({
+  getParentRoute: () => importRoute,
+  path: 'runs/$runId/review',
+  component: () => <RunPage review />,
+  staticData: { title: imports.reviewTitle },
+});
 const outboxRoute = createRoute({
   getParentRoute: () => pages,
   path: 'admin/evaluation/outbox',
@@ -354,6 +394,13 @@ export const routeTree = rootRoute.addChildren([
         rosterRoute,
         attendanceRoute,
         eventRoute,
+        importRoute.addChildren([
+          importIndex,
+          importSources,
+          importHistory,
+          importRun,
+          importReview,
+        ]),
         outboxRoute,
         capturedMessageRoute,
         allowlistRoute,

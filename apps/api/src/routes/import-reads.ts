@@ -1,5 +1,5 @@
 import { CommandNotFound, type ImportRegistry } from '@tactus/commands';
-import { schema, type DbExecutor } from '@tactus/db';
+import { importRunRequiresWipe, schema, type DbExecutor } from '@tactus/db';
 import type { ImportReviewQuery, ImportRunsQuery } from '@tactus/domain';
 import { and, desc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -113,18 +113,24 @@ const summary = {
   status: run.status,
   mode: run.mode,
   autoCommit: run.autoCommit,
+  wipe: run.wipe,
+  wipedAt: run.wipedAt,
   startedAt: run.startedAt,
   finishedAt: run.finishedAt,
   errorCode: run.errorCode,
 };
 
 function timestamps<
-  T extends Pick<typeof run.$inferSelect, 'startedAt' | 'finishedAt'>,
->({ startedAt, finishedAt, ...fields }: T) {
+  T extends Pick<
+    typeof run.$inferSelect,
+    'startedAt' | 'finishedAt' | 'wipedAt'
+  >,
+>({ startedAt, finishedAt, wipedAt, ...fields }: T) {
   return {
     ...fields,
     startedAt: startedAt.toString(),
     finishedAt: finishedAt?.toString() ?? null,
+    wipedAt: wipedAt?.toString() ?? null,
   };
 }
 
@@ -133,7 +139,12 @@ const runTarget = (orgId: string, runId: string) =>
 
 export async function readRun(db: DbExecutor, orgId: string, runId: string) {
   const rows = await db
-    .select({ ...summary, progress: run.progress, counts: run.counts })
+    .select({
+      ...summary,
+      progress: run.progress,
+      counts: run.counts,
+      requiresWipe: importRunRequiresWipe(db),
+    })
     .from(run)
     .where(runTarget(orgId, runId));
   return timestamps(firstRow(rows));
@@ -160,7 +171,7 @@ export async function readRuns(
         .where(runTarget(orgId, cursor)),
     );
   const rows = await db
-    .select(summary)
+    .select({ ...summary, requiresWipe: importRunRequiresWipe(db) })
     .from(run)
     .where(
       and(

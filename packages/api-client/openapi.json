@@ -4563,6 +4563,16 @@
           "autoCommit": {
             "type": "boolean"
           },
+          "wipe": {
+            "type": "boolean"
+          },
+          "wipedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "requiresWipe": {
+            "type": "boolean"
+          },
           "startedAt": {
             "type": "string",
             "format": "date-time"
@@ -4595,6 +4605,8 @@
           "status",
           "mode",
           "autoCommit",
+          "wipe",
+          "wipedAt",
           "startedAt",
           "finishedAt",
           "errorCode"
@@ -4626,6 +4638,16 @@
             "enum": ["initial", "replay"]
           },
           "autoCommit": {
+            "type": "boolean"
+          },
+          "wipe": {
+            "type": "boolean"
+          },
+          "wipedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "requiresWipe": {
             "type": "boolean"
           },
           "startedAt": {
@@ -4715,6 +4737,13 @@
                   "additionalProperties": false
                 }
               },
+              "planned": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
               "reviews": {
                 "type": "object",
                 "additionalProperties": {
@@ -4754,6 +4783,8 @@
           "status",
           "mode",
           "autoCommit",
+          "wipe",
+          "wipedAt",
           "startedAt",
           "finishedAt",
           "errorCode",
@@ -10536,6 +10567,12 @@
                         "maxLength": 1024,
                         "format": "password",
                         "writeOnly": true
+                      },
+                      "expectedBaseUrl": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.choirgenius\\.com\\/?$",
+                        "description": "Reject the save if the source no longer points to this ChoirGenius site.",
+                        "writeOnly": true
                       }
                     },
                     "required": ["username", "password"],
@@ -10763,6 +10800,13 @@
                   },
                   "autoCommit": {
                     "type": "boolean"
+                  },
+                  "wipe": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "confirmSlug": {
+                    "type": "string"
                   }
                 },
                 "required": ["mode", "autoCommit"],

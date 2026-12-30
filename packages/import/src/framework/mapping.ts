@@ -23,7 +23,12 @@ import {
 import { ImportError } from './import-error.ts';
 import { stageWrite } from './plan.ts';
 import { orderStages } from './registry.ts';
-import { checkIdentifier, failImport, importContext } from './runtime.ts';
+import {
+  checkIdentifier,
+  conflict,
+  failImport,
+  importContext,
+} from './runtime.ts';
 import { createSnapshotStore, type SnapshotReader } from './snapshot.ts';
 import type {
   ExternalRefLookup,
@@ -256,7 +261,7 @@ export async function runMapping(
   args: MappingArgs,
 ): Promise<MappingResult> {
   try {
-    const { orgId, runId } = args;
+    const { orgId, runId, entityTypes } = args;
 
     checkIdentifier(orgId);
     checkIdentifier(runId);
@@ -288,6 +293,7 @@ export async function runMapping(
     const decisions = createDecisionCollector(state.decisions);
     const completed = new Map<string, unknown>();
     const writes: StagedWrite[] = [];
+    const planned = new Map<string, number>();
     const dropped = new Map<string, number>();
 
     for (const stage of stages) {
@@ -328,7 +334,13 @@ export async function runMapping(
         }
 
         for (const write of result.writes) {
-          writes.push(stageWrite(stage.name, write));
+          const staged = stageWrite(stage.name, write);
+          writes.push(staged);
+          if (entityTypes) {
+            const type = entityTypes.get(staged.op);
+            if (type === undefined) conflict();
+            planned.set(type, (planned.get(type) ?? 0) + 1);
+          }
         }
 
         for (const [kind, count] of Object.entries(result.dropped ?? {})) {
@@ -352,6 +364,7 @@ export async function runMapping(
         mappingId: args.mappingId,
         org: state.org,
         items,
+        ...(entityTypes && { planned: Object.fromEntries(planned) }),
         ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },
       { signal: deps.signal },

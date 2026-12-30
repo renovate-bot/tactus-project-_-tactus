@@ -2566,6 +2566,10 @@ export interface components {
       /** @enum {string} */
       mode: 'initial' | 'replay';
       autoCommit: boolean;
+      wipe: boolean;
+      /** Format: date-time */
+      wipedAt: string | null;
+      requiresWipe?: boolean;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */
@@ -2602,6 +2606,10 @@ export interface components {
       /** @enum {string} */
       mode: 'initial' | 'replay';
       autoCommit: boolean;
+      wipe: boolean;
+      /** Format: date-time */
+      wipedAt: string | null;
+      requiresWipe?: boolean;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */
@@ -2646,6 +2654,9 @@ export interface components {
             updated: number;
             unchanged: number;
           };
+        };
+        planned?: {
+          [key: string]: number;
         };
         reviews: {
           [key: string]: {
@@ -6193,6 +6204,8 @@ export interface operations {
               username: string;
               /** Format: password */
               password: string;
+              /** @description Reject the save if the source no longer points to this ChoirGenius site. */
+              expectedBaseUrl?: string;
             }
           | {
               /** Format: password */
@@ -6338,6 +6351,9 @@ export interface operations {
           /** @enum {string} */
           mode: 'initial' | 'replay';
           autoCommit: boolean;
+          /** @default false */
+          wipe?: boolean;
+          confirmSlug?: string;
         };
       };
     };

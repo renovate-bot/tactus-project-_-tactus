@@ -55,6 +55,12 @@ import * as importReads from './routes/import-reads.ts';
 
 const profile = { preset: 'generic' };
 const initial = { mode: 'initial', autoCommit: false };
+const replay = {
+  mode: 'replay',
+  autoCommit: true,
+  wipe: true,
+  confirmSlug: 'org-a',
+};
 const password = canary('import-password');
 const token = canary('import-token');
 const credentials = { username: canary('import-user'), password };
@@ -224,7 +230,14 @@ test('production and fixture contracts expose only their registered review kinds
       'application/json': {
         schema: {
           anyOf: [
-            { properties: { username: secret, password: secret } },
+            {
+              properties: {
+                username: secret,
+                password: secret,
+                expectedBaseUrl: { type: 'string', writeOnly: true },
+              },
+              required: ['username', 'password'],
+            },
             { properties: { token: secret } },
           ],
         },
@@ -353,6 +366,8 @@ dbTest(
     await drain();
     const preview = await f.send<components['schemas']['ImportRun']>(run);
     expect(preview.status).toBe('awaiting_review');
+    expect(preview.counts.planned?.org_person).toBeGreaterThan(0);
+    expect(preview.counts.planned?.ensemble).toBe(1);
     expect(preview.counts.dropped?.['choirgenius.role']).toBeGreaterThan(0);
     const kind = 'structure.season';
     const seasons = run + '/review-items?kind=' + kind;
@@ -399,6 +414,36 @@ dbTest(
 );
 
 dbTest(
+  'a wipe must confirm the exact slug and replay a committed evaluation import',
+  async ({ freshDb }) => {
+    const { send, db } = await fixture(freshDb);
+    expect(
+      await send('runs', 'POST', { ...initial, wipe: true }, 422),
+    ).toMatchObject({
+      type: problemTypeUri('validation-failed'),
+      errors: [{ pointer: '/body/mode' }],
+    });
+    for (const confirmSlug of [undefined, 'org-b', 'org-a '])
+      expect(
+        await send('runs', 'POST', { ...replay, confirmSlug }, 422),
+      ).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'confirm_mismatch',
+      });
+    expect(await send('runs', 'POST', replay, 409)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'nothing_to_replay',
+    });
+    await seedOrgs(db, { live: [ORG_A] });
+    expect(await send('runs', 'POST', replay, 409)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'org_not_in_evaluation',
+    });
+    expect(await send('runs')).toEqual({ items: [], nextCursor: null });
+  },
+);
+
+dbTest(
   'the HTTP wizard checks, maps, reviews, remaps, resets and commits via the real job queue',
   async ({ freshDb }) => {
     const f = await fixture(freshDb, imports);
@@ -439,14 +484,24 @@ dbTest(
     const started = await f.start();
     expect(started).toMatchObject({
       status: 'queued',
+      requiresWipe: false,
+      wipe: false,
+      wipedAt: null,
       ...initial,
       progress: { phase: 'queued', done: 0 },
     });
     const run = 'runs/' + started.id;
     const review = run + '/review-items';
     const decisions = run + '/decisions';
+    const preview = async (planned: number) => {
+      const row = await send<components['schemas']['ImportRun']>(run);
+      expect(row.status).toBe('awaiting_review');
+      expect(row.counts.entities).toEqual({});
+      // The two record kinds share one writer. Its aliases create no extra entities.
+      expect(row.counts.planned).toEqual({ synthetic_parent: planned });
+    };
     await drain();
-    expect(await send(run)).toMatchObject({ status: 'awaiting_review' });
+    await preview(2);
     type Item = { id: string; kind: string; status: string };
     const { items } = await send<{ items: Item[] }>(review);
     expect(items).toMatchObject([
@@ -487,7 +542,8 @@ dbTest(
     expect(await send(review)).toEqual({ items, nextCursor: null });
     const [first] = answers;
     if (!first) throw new Error('Missing review item');
-    const submit = () => send(decisions, 'POST', { decisions: [first] }, 202);
+    const submit = (answer: typeof first) =>
+      send(decisions, 'POST', { decisions: [answer] }, 202);
     const mappingIds = new Set<string>();
     const drainRemap = async () => {
       const { progress } = await send<components['schemas']['ImportRun']>(run);
@@ -506,10 +562,12 @@ dbTest(
       ]);
       await drain();
     };
-    await submit();
+    const exclude = { ...first, value: { ...first.value, value: false } };
+    await submit(exclude);
     await drainRemap();
+    await preview(1);
     expect(await send(review + '?status=decided')).toMatchObject({
-      items: [{ decidedValue: first.value }],
+      items: [{ decidedValue: exclude.value }],
     });
     await send(
       decisions + '/reset',
@@ -518,10 +576,11 @@ dbTest(
       202,
     );
     await drainRemap();
+    await preview(2);
     expect(await send(review + '?status=pending')).toMatchObject({
       items: [{ id: first.reviewItemId }],
     });
-    await submit();
+    await submit(first);
     await drainRemap();
     expect(await send(run)).toMatchObject({
       status: 'awaiting_review',
@@ -533,8 +592,11 @@ dbTest(
     });
     await send(run + '/commit', 'POST', undefined, 202);
     await drain();
-    expect(await send(run)).toMatchObject({
+    const committed = await send<components['schemas']['ImportRun']>(run);
+    expect(committed.counts).not.toHaveProperty('planned');
+    expect(committed).toMatchObject({
       status: 'committed',
+      requiresWipe: true,
       finishedAt: SYNTHETIC_NOW.toString(),
       counts: { entities: { synthetic_parent: { created: 2 } } },
     });
@@ -546,6 +608,39 @@ dbTest(
           .where(eq(schema.externalRef.orgId, ORG_A)),
       ),
     ).toHaveLength(4);
+    for (const mode of ['initial', 'replay']) {
+      expect(
+        await send('runs', 'POST', { ...initial, mode }, 409),
+      ).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'wipe_required',
+      });
+    }
+    const repeated = await send<components['schemas']['ImportRun']>(
+      'runs',
+      'POST',
+      replay,
+      201,
+    );
+    expect(repeated).toMatchObject({
+      status: 'queued',
+      wipe: true,
+      wipedAt: null,
+    });
+    expect(repeated).not.toHaveProperty('confirmSlug');
+    await drain();
+    const wiped = {
+      id: repeated.id,
+      status: 'committed',
+      requiresWipe: true,
+      wipe: true,
+      wipedAt: SYNTHETIC_NOW.toString(),
+    };
+    expect(await send('runs/' + repeated.id)).toMatchObject(wiped);
+    const { items: summaries } = await send<{
+      items: components['schemas']['ImportRunSummary'][];
+    }>('runs');
+    expect(summaries).toContainEqual(expect.objectContaining(wiped));
   },
 );
 
@@ -602,6 +697,66 @@ dbTest(
     });
     await send(source, 'DELETE', undefined, 204);
     expect(secrets.size()).toBe(0);
+  },
+);
+
+dbTest(
+  'a stale ChoirGenius form cannot write credentials or queue a check for a different site',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    const source = 'sources/' + id;
+    const target = source + '/credentials';
+    const input = {
+      ...credentials,
+      expectedBaseUrl: importSourceBody.config.baseUrl,
+    };
+    const config = {
+      ...importSourceBody.config,
+      baseUrl: 'https://other.choirgenius.com',
+    };
+    // A different admin edits the unbound source before this tab submits.
+    await f.send(source, 'PATCH', { config });
+    await f.send('sources/' + VALID_ID + '/credentials', 'PUT', input, 404);
+    await f.send(target, 'PUT', { ...input, expectedBaseUrl: password }, 422);
+    const failure = await f.send(target, 'PUT', input, 409);
+    expect(failure).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'source_changed',
+      detail: 'The change was refused.',
+    });
+    expectNoCanaries(
+      [failure, f.logs.text(), f.errors],
+      [input.expectedBaseUrl, config.baseUrl],
+    );
+    expect(f.store).not.toHaveBeenCalled();
+    expect(f.secrets.size()).toBe(0);
+    expect(await f.attachedRef(id)).toBeNull();
+    const events = await f.tenant(() =>
+      f.db.query(
+        "select id from domain_event where org_id=$1 and type='import.source_credentials_set'",
+        [ORG_A],
+      ),
+    );
+    expect(events.rows).toHaveLength(0);
+    const jobs = await f.db.query(
+      "select id from graphile_worker.jobs where task_identifier='import.check_source'",
+    );
+    expect(jobs.rows).toHaveLength(0);
+
+    // A refreshed form can bind the same origin, without storing the precondition.
+    await f.send(
+      target,
+      'PUT',
+      { ...input, expectedBaseUrl: config.baseUrl + '/' },
+      204,
+    );
+    expect(f.store).toHaveBeenCalledExactlyOnceWith({
+      orgId: ORG_A,
+      name: 'import-' + id,
+      value: JSON.stringify(credentials),
+    });
+    expect(await f.attachedRef(id)).toBe(f.refs[0]);
   },
 );
 
@@ -1081,6 +1236,7 @@ dbTest(
       { token: token + ' ' },
       { token: token.repeat(150) },
       { token, workspaceId: config.workspaceId },
+      { token, expectedBaseUrl: importSourceBody.config.baseUrl },
     ])
       await send(target, 'PUT', input, 422);
     await send(target, 'PUT', { token }, 204);

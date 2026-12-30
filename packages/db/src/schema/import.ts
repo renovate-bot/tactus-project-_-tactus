@@ -111,6 +111,8 @@ export const importRun = tenantTable(
     ),
     mode: dataClass('directory', text('mode').$type<ImportRunMode>().notNull()),
     autoCommit: dataClass('directory', boolean('auto_commit').notNull()),
+    wipe: dataClass('directory', boolean('wipe').notNull().default(false)),
+    wipedAt: dataClass('directory', instant('wiped_at')),
     /** Mapping inputs survive edits to the org and retries after a partial
      * commit. Both are NULL until the next mapping of a pre-upgrade run. */
     orgName: dataClass('directory', text('org_name')),

@@ -39,7 +39,7 @@ export function Navigation() {
           orgSlug: org.slug,
           ...(capturedMailId && { capturedMailId }),
         }}
-        activeOptions={{ exact: true, includeSearch: false }}
+        activeOptions={{ exact: !item.descendants, includeSearch: false }}
         onClick={close}
         className="flex min-h-(--tactus-min-target) items-center rounded-md px-4 py-2 text-sm font-medium hover:bg-surface aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent"
       >
