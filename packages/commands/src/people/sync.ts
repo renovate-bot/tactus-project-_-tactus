@@ -12,7 +12,7 @@ import {
   type ProfileFieldKey,
   type SharedProfileField,
 } from '@tactus/domain';
-import { orgsOfPerson, schema, type Actor } from '@tactus/db';
+import { lockOrgProfile, orgsOfPerson, schema, type Actor } from '@tactus/db';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
@@ -27,7 +27,8 @@ import { operatorOnly } from './policies.ts';
 import { managePerson } from '../permissions/directory.ts';
 import {
   changedColumns,
-  differingColumns,
+  changedUnits,
+  orderedUnits,
   tenantOf,
   type ProfileColumns,
 } from './profile.ts';
@@ -37,25 +38,9 @@ const { orgPerson, person, platformOperator } = schema;
 type OrgPersonRow = typeof orgPerson.$inferSelect;
 type PersonRow = typeof person.$inferSelect;
 
-/** The profile columns of each shareable unit; `name` covers the three name parts. */
-const UNIT_COLUMNS = Object.fromEntries(
-  SHARED_PROFILE_FIELDS.map((unit) => [
-    unit,
-    (Object.keys(PROFILE_FIELD_UNITS) as ProfileFieldKey[]).filter(
-      (key) => PROFILE_FIELD_UNITS[key] === unit,
-    ),
-  ]),
-) as Record<SharedProfileField, ProfileFieldKey[]>;
-
 const SharedFields = z
   .array(z.enum(SHARED_PROFILE_FIELDS))
-  .transform((fields) => inOrder(fields));
-
-/** `fields` without duplicates, in `SHARED_PROFILE_FIELDS` order. */
-function inOrder(fields: Iterable<string>): SharedProfileField[] {
-  const set = new Set(fields);
-  return SHARED_PROFILE_FIELDS.filter((field) => set.has(field));
-}
+  .transform(orderedUnits);
 
 /** Refuses with `CommandForbidden` unless the actor is the person `personId`. */
 export function selfOnly(ctx: { actor: Actor }, personId: string | null): void {
@@ -68,17 +53,23 @@ export function selfOnly(ctx: { actor: Actor }, personId: string | null): void {
   }
 }
 
-async function findPerson(tx: CommandTx, personId: string): Promise<PersonRow> {
-  const [row] = await tx.select().from(person).where(eq(person.id, personId));
+async function findPerson(
+  tx: CommandTx,
+  personId: string,
+  lock?: 'share' | 'no key update' | 'update',
+): Promise<PersonRow> {
+  const query = tx.select().from(person).where(eq(person.id, personId));
+  const [row] = await (lock ? query.for(lock) : query);
   if (!row) throw new CommandNotFound();
   return row;
 }
 
-async function findOrgPerson(
+async function lockAndReadOrgPerson(
   tx: CommandTx,
   orgId: string,
   orgPersonId: string,
 ): Promise<OrgPersonRow> {
+  await lockOrgProfile(tx, orgId, orgPersonId);
   const [row] = await tx
     .select()
     .from(orgPerson)
@@ -96,20 +87,15 @@ function copyFrom(
   to: OrgPersonRow,
   units: readonly SharedProfileField[],
 ): { set: Partial<ProfileColumns>; changed: SharedProfileField[] } {
-  const overridden = new Set(to.overriddenFields);
   const values: Partial<ProfileColumns> = {};
-  for (const unit of units) {
-    if (overridden.has(unit)) continue;
-    for (const key of UNIT_COLUMNS[unit]) {
+  for (const key of Object.keys(PROFILE_FIELD_UNITS) as ProfileFieldKey[]) {
+    const unit = PROFILE_FIELD_UNITS[key];
+    if (units.includes(unit) && !to.overriddenFields.includes(unit)) {
       Object.assign(values, { [key]: from[key] });
     }
   }
-  const set = differingColumns(to, values);
-  const changed = inOrder(
-    (Object.keys(set) as ProfileFieldKey[]).map(
-      (key) => PROFILE_FIELD_UNITS[key],
-    ),
-  );
+  const set = changedColumns(to, values);
+  const changed = changedUnits(set);
   return { set, changed };
 }
 
@@ -135,12 +121,14 @@ export async function linkPerson(
   args: LinkPersonArgs,
 ): Promise<void> {
   const orgId = tenantOf(ctx);
-  const target = await findOrgPerson(tx, orgId, args.orgPersonId);
+  // Lock the account before the org copy, as in profile edits and account deletion.
+  // Otherwise an edit can miss the new link while we copy the previous profile.
+  const from = await findPerson(tx, args.personId, 'share');
+  const target = await lockAndReadOrgPerson(tx, orgId, args.orgPersonId);
   if (target.personId !== null) {
     throw new CommandRejected('already_linked', { status: 409 });
   }
-  const from = await findPerson(tx, args.personId);
-  const sharedFields = inOrder(args.sharedFields);
+  const sharedFields = orderedUnits(args.sharedFields);
   const { set } = copyFrom(from, target, sharedFields);
   try {
     await tx
@@ -174,8 +162,8 @@ export const linkOrgPersonCommand = defineCommand({
   input: LinkOrgPersonInput,
   system: ['seed.synthetic'],
   // This operation can copy profile fields before the account holder has confirmed sharing.
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
-  handler: (tx, ctx, input) => linkPerson(tx, ctx, input),
+  authorize: operatorOnly,
+  handler: linkPerson,
 });
 
 export const SetSharingInput = z.object({
@@ -194,12 +182,20 @@ export async function setSharing(
   ctx: HandlerContext,
   input: SetSharingInput,
 ): Promise<{ shared: SharedProfileField[]; unshared: SharedProfileField[] }> {
-  const target = await findOrgPerson(tx, tenantOf(ctx), input.orgPersonId);
+  const target = await lockAndReadOrgPerson(
+    tx,
+    tenantOf(ctx),
+    input.orgPersonId,
+  );
   if (target.personId === null) throw new CommandNotFound();
+  // Authorization can predate a wait for an unlink and a new link.
+  selfOnly(ctx, target.personId);
   const before = new Set(target.sharedFields);
   const after = new Set<string>(input.sharedFields);
   const shared = input.sharedFields.filter((f) => !before.has(f));
-  const unshared = inOrder(target.sharedFields).filter((f) => !after.has(f));
+  const unshared = orderedUnits(target.sharedFields).filter(
+    (f) => !after.has(f),
+  );
   if (shared.length === 0 && unshared.length === 0) {
     return { shared, unshared };
   }
@@ -255,7 +251,11 @@ export async function clearOverride(
   ctx: HandlerContext,
   input: ClearOverrideInput,
 ): Promise<{ fields: SharedProfileField[] }> {
-  const target = await findOrgPerson(tx, tenantOf(ctx), input.orgPersonId);
+  const target = await lockAndReadOrgPerson(
+    tx,
+    tenantOf(ctx),
+    input.orgPersonId,
+  );
   const overridden = new Set(target.overriddenFields);
   const fields = input.fields.filter((f) => overridden.has(f));
   if (fields.length === 0) return { fields };
@@ -322,16 +322,13 @@ export type UpdateProfileInput = z.infer<typeof UpdateProfileInput>;
  */
 export async function updateProfile(
   tx: CommandTx,
-  ctx: HandlerContext,
+  _ctx: HandlerContext,
   input: UpdateProfileInput,
 ): Promise<{ changed: SharedProfileField[]; synced: number }> {
-  const current = await findPerson(tx, input.personId);
+  // Compute the diff after any earlier edit has committed, including duplicate edits.
+  const current = await findPerson(tx, input.personId, 'no key update');
   const set: Partial<PersonRow> = changedColumns(current, input.patch ?? {});
-  const changed = inOrder(
-    (Object.keys(set) as ProfileFieldKey[]).map(
-      (key) => PROFILE_FIELD_UNITS[key],
-    ),
-  );
+  const changed = changedUnits(set);
   if (input.timeZone !== undefined && input.timeZone !== current.timeZone) {
     set.timeZone = input.timeZone;
   }
@@ -345,7 +342,6 @@ export async function updateProfile(
     set.hideDeclinedEvents = input.hideDeclinedEvents;
   }
   if (Object.keys(set).length === 0) return { changed, synced: 0 };
-  // Another edit can change a different part of the shared name while this update waits.
   const [updated] = await tx
     .update(person)
     .set(set)
@@ -356,7 +352,7 @@ export async function updateProfile(
   let synced = 0;
   for (const { orgId, orgPersonId } of await orgsOfPerson(tx, updated.id)) {
     synced += await tx.forOrg(orgId, async (otx) => {
-      const target = await findOrgPerson(otx, orgId, orgPersonId);
+      const target = await lockAndReadOrgPerson(otx, orgId, orgPersonId);
       const shared = new Set(target.sharedFields);
       const copy = copyFrom(
         updated,
@@ -399,10 +395,10 @@ export type DeletePersonInput = z.infer<typeof DeletePersonInput>;
  */
 export async function deletePerson(
   tx: CommandTx,
-  ctx: HandlerContext,
+  _ctx: HandlerContext,
   input: DeletePersonInput,
 ): Promise<{ unlinked: number }> {
-  const target = await findPerson(tx, input.personId);
+  const target = await findPerson(tx, input.personId, 'update');
   const [operator] = await tx
     .select({ personId: platformOperator.personId })
     .from(platformOperator)
@@ -413,6 +409,7 @@ export async function deletePerson(
   const links = await orgsOfPerson(tx, target.id);
   for (const { orgId, orgPersonId } of links) {
     await tx.forOrg(orgId, async (otx) => {
+      await lockOrgProfile(otx, orgId, orgPersonId);
       await otx
         .update(orgPerson)
         .set({ personId: null, sharedFields: [] })
