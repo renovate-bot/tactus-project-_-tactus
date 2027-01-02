@@ -141,6 +141,21 @@ The operator approved one offline [audit declaration](modules/alerts/audit.tf). 
 
 The secret alert filter suppresses notifications only for the 15 [reviewed reader and secret pairs](modules/gcp-env/tests/iam.tftest.hcl) in the selected project. These reads remain in scope for auditing. Both the account email and the full version path must match. The proposal recognizes the project's ID or number and a positive version number or `latest`. Unfamiliar paths can cause extra alerts. No exceptions cover backup or drill jobs (#48), deployer reads of `edge-secret` (#148), import credentials or R2. Review exact workloads, targets and environments before adding any. A compromised approved identity can still perform expected operations silently. Review every Apply plan and correlate approvals with audit history.
 
+### Database alert rehearsal
+
+Exercise the [offline classifier](../scripts/database-alerts.ts) with
+`pnpm exec vitest run scripts/database-alerts.test.ts`. The [synthetic cases](../scripts/database-alerts.test.ts)
+cover the four pending database alerts in both environments. No source adapter,
+email channel or audit permission is installed. Keep all production data blocked.
+
+- Bind each environment to an independently verified project, branch and three distinct workload identities. Use opaque UUID references from restricted records. Require direct, verified TLS and a nonprivileged role. The API may use `tactus_app`, the worker may use `tactus_app` and `tactus_worker`, and the migrator may use `tactus_migrator`. Include the worker's application connection as well as its queue connection. These are synthetic expectations for review.
+- `databaseAlerts` returns the matching policy names. An empty array means a recognized workload and role. Null means an audit gap requiring investigation. Alert on pooled or unverified access, bootstrap and emergency sessions, privileged roles, every failed authentication and all administrative changes. The proposal has no exceptions for drills, backups or maintenance. A service account name, application-supplied identifier, role name or secret read cannot establish identity.
+- Normalize at the source before any export. Store actor, temporary subject, event, branch and project references only in restricted evidence. Keep the mapping to actual identities private. Reject unexpected fields, including statements and provider messages. Test every sink with synthetic canaries.
+- For #382, use `databaseAlertEvidence` per environment on isolated probes outside the 300-second rate limit. Match one receipt per expected alert. Require successful pooled access, a successful direct bootstrap owner login and a successful branch change with its administrative alert. Correlate grant, successful emergency login, revocation and denied login for the same temporary subject. Verify existing session termination separately. Include source, collection and receipt times in UTC with millisecond precision.
+- Retain only aggregate latency, count, observed retention days, fixed gap names and monthly monitoring cost in integer thousandths of a US dollar before credits. Include audit ingestion, collector, export, storage and notification charges. Replace the example monitoring reservation in #382 with the combined measured amount, counting shared costs once. Protect alerting under capacity pressure. Unknown costs, coverage or delivery require operator review.
+
+A clean rehearsal still needs an operator assessment of actual attribution, retention, privacy, response latency, rate-limited events, access termination and delivery. Synthetic results never authorize an import, provider change or budget increase.
+
 ### Evidence required before real imports
 
 See the [hosted database comparison](../docs/research/hosted-postgres.md) for documented gaps, synthetic costs and the outstanding operator exercises.
