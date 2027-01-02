@@ -12,6 +12,7 @@ import {
 import {
   AttendancePolicyInput,
   AttendancePolicyOverride,
+  AttendanceConditions,
   compareDecimals,
   MAX_ESCALATION_STEPS,
   normalizeAttendancePolicy,
@@ -329,6 +330,14 @@ export async function evaluateAttendancePolicy(
         code: issue.code,
       })),
     );
+  }
+  if (
+    input.conditions !== undefined &&
+    !AttendanceConditions.safeParse(input.conditions).success
+  ) {
+    throw new CommandInputError([
+      { path: ['conditions'], code: 'invalid_conditions' },
+    ]);
   }
   const result = await readPolicy(tx, ctx, input);
   if (!result) throw new CommandNotFound();
