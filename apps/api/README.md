@@ -281,6 +281,8 @@ Administrators with org-wide attendance read access can POST `{ "thresholds": ["
 
 Event choices include the production’s directory-class `ensembleId`. Pass `expectedScope` with the chosen `ensembleId`, `scope` and `windowDays` to guard against a move or edit after loading the picker. The server checks them in the evaluation snapshot. An ensemble mismatch returns 404. A changed scope or rolling window returns 409 `policy_scope_changed`. The `people` array contains directory display names for changed IDs only, and is empty unless the caller has both `people:read` and `admin:read` on the org. Keep results private to the authorized viewer.
 
+[D16–17](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) distinguish read-only comparison from adoption. A threshold preview never changes an existing production or authorizes communications.
+
 Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
 
 | Operation | Current org permission | Result |

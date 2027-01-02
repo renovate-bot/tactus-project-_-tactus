@@ -58,6 +58,9 @@ After authorized rollout, link the successful staging and production deployment 
 
 ## Runtime
 
+**Required before rollout (#382–#384).** Verify the [combined budget, worker and capacity policy](../docs/decisions/2027-01-02-operator-decisions.md#operations-and-environments). Exercise a wake from zero for urgent jobs and due timers, fair bounded batching, recovery from missed wakeups and idle grace under bursts. Show before-credit costs including preview and pinned workloads. Document Neon control gaps and compare alternatives before any provider change.
+
+
 Both environment roots keep [gcp-runtime](modules/gcp-runtime) at `count = 0`. They require no hosted database, management token or application credentials. The [plan matrix](modules/gcp-runtime/tests/contract.tftest.hcl) uses synthetic inputs. Each environment needs a separate reviewed change to activate it. Pair with the operator on the first apply. Keep CI disconnected from the hosted database.
 
 | Resource | Identity | Node arguments under `/app` | Limits |
@@ -192,7 +195,7 @@ For each of `staging` and `production`, the [mock plans](modules/r2/tests/contra
 
 ### Proposed access for operator review
 
-Keep the account-wide infrastructure tokens separate from the zone and Workers tokens (#151). Only `infra-plan` should receive the read-only `CLOUDFLARE_R2_TOKEN`. Only `infra-staging` and `infra-production` should receive the account-wide Workers R2 Storage Edit token under that name. Review the risk to unrelated buckets in the shared account, including production access from staging. The current deployment template has no R2 token path.
+**D19.** Only the production-approved workflow may provision R2, including staging buckets. Keep the read-only plan path separate from account-wide administration. Never give the edit token to autonomous staging. Verify denial from staging and separation from zone and Workers credentials. The current template has no R2 token path.
 
 After approval the operator mints two application tokens per environment by hand (#153). Select **Object Read & Write** for only the listed buckets. R2 application tokens are bucket-scoped. Never use an account-wide token for an application.
 
@@ -224,6 +227,9 @@ All three grants require `resource.name.startsWith("projects/<projectNumber>/sec
 
 ## SES
 
+**D25–26 (#388, #389).** Before sending from staging, prove the operator recipient restriction also covers platform, login, retry and live-org mail. Test rejection even with a permissive organization. Keep preview capture unconditional. Request production access only after demonstrating the [anti-abuse controls](../docs/decisions/2027-01-02-operator-decisions.md#operations-and-environments).
+
+
 [The SES module](modules/ses) is for offline review only (#155). No root calls it. Its transactional sets explicitly disable sending. No IAM access, topic policy, credentials, account changes or CI deployment are included. Leave the runtime mail gate off.
 
 The inventory pins the shared account and region. Staging uses `mail.staging.jointactus.com`, production uses `mail.jointactus.com`. Each platform gets a transactional set and no tenant. To propose an org for real sending, submit a PR adding its directory UUID and slug to that environment’s `sesOrgs`. Check the pair against the intended org. Each ID names a tenant and a transactional set using the [shared names fixture](modules/ses/tests/names.golden.json). The slug names its identity under the mail domain for strict DKIM alignment. Reserve `bounce` for the platform return path. Review removal or renaming carefully. The offline tests compare planned resource addresses only. Verify actual replacements and deletions against state before approval. Inventory membership alone never authorizes sending or bypasses the application allowlist.
@@ -250,6 +256,9 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 4. Before enabling runtime mail, require an operator check using the operator’s mailbox and a synthetic staging org. Verify platform and org DKIM, SPF, DMARC, tenant and configuration set selection, the minimal SendEmail permissions for raw messages, and rejection of a foreign From domain. Keep addresses and message content out of evidence.
 
 ## Deploys
+
+**Approved target (#45, #386).** Use [tag-driven releases](../docs/decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases). Run privileged automation from reviewed main, independently of the selected release commit. Validate tag authority, provenance, scale results, current scan, schema compatibility and staging proof against the exact candidate. Reuse the verified digest for promotion. Run the full pipeline for direct stable tags. Require operator approval for production. Preserve previous stable compatibility.
+
 
 **Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
 
@@ -299,6 +308,9 @@ Traffic rollback leaves jobs and workers unchanged. Check which versions actuall
 
 ## PR previews
 
+**Approved target (#46, #385).** Automatically select eligible user-facing changes and accept other same-repo requests. Coalesce rapid updates and suspend idle previews. Before rollout, enforce authorization outside PR code covering direct origins, API and inbox. Test revocation, closure and expiry for single-PR reviewer links (default 72 hours). Keep pins (#387) isolated and separately renewable under the shared budget.
+
+
 **Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
 
 The superseded public ingress prototype for `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
@@ -312,7 +324,7 @@ The superseded public ingress prototype for `tactus-preview` runs in `tactus-sta
 
 The Cloud Run condition uses equality for the single service. The broader service prefix in #46 would also match sibling names. Jobs must start with `tactus-preview-` in the same project and region. **Creation remains unverified.** Confirm how Cloud Run evaluates resource names for job creation and subsequent operations. Stop if it cannot enforce the boundary. There is no unconditional grant or fallback job. Verify the initial placeholder deployment sequence, tagged traffic isolation, service cap and later reconciliation without exposing revision credentials in plans or state. The immutable Docker repository requests deletion after 14 days. Verify actual cleanup of tagged versions and retention of the placeholder before rollout.
 
-The intended flow is synthetic only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
+Use synthetic data only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
 
 ## Offline checks
 
@@ -417,7 +429,7 @@ An unprivileged job validates the entire inventory before any environment-bound 
 
 ### Private saved plans and operator review
 
-The inactive workflow exchanges generation numbers and a report checksum through job outputs. It never uploads saved plans or reports to GitHub. Keep the encrypted plan and its plain-text report in a private `<projectId>-tfplans` bucket, separate from state and bootstrap. The staging project holds only staging. The production project holds production and Cloudflare. No permissions or buckets are provisioned by this proposal.
+Under [D01–02 and D18](../docs/decisions/2027-01-02-operator-decisions.md), the inactive workflow exchanges generation numbers and a report checksum through job outputs. It never uploads saved plans or reports to GitHub. Keep the encrypted plan and its plain-text report in a private `<projectId>-tfplans` bucket, separate from state and bootstrap. The staging project holds only staging. The production project holds production and Cloudflare. No permissions or buckets are provisioned by this proposal.
 
 Before activation, require public access prevention and uniform access. Scope the plan identity to create and read its own environment's objects without overwrite or deletion. The apply identity needs read access only. Restrict reviewer access to private reports and receipts. Enforce immutable objects throughout the review window and deny other writers. Deny other environments and bootstrap access. Test these denials and verify effective permissions independently from state. Require lifecycle cleanup after one day. The script independently refuses receipts aged 24 hours or more. Keep distinct random 32-byte hex encryption keys for staging and production. Store matching copies only in the corresponding plan and apply environments. Rotate between runs. Verify private storage, access, costs and retention with the operator before enabling.
 

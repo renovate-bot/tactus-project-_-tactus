@@ -527,7 +527,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 ### Escalation
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
-  - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
+  - **Existing ladder.** Each step has a point threshold, name and guidance. Counting scopes are production, season and rolling window.
   - **Interview (2026-11-01):** the ladder also holds the at-risk threshold and whether projected absences count. A report schedule may override both.
 
 **Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/db` (also exposed through the `@tactus/commands` read API) is the one definition of every number, as of the clock's instant:
@@ -542,6 +542,10 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 9. **At risk:** the ladder (or the caller's override) has a threshold, the person is expected at an event in scope, and their points so far, plus projected ones if it says so, reach it.
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
+
+**Target model ([D08–17](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities)).** Version policies by effective time within their tenant and ensemble. Resolve the production’s adopted version before evaluation. For production-scoped edits, existing productions keep their current rules unless explicitly selected. Preview entries and exits, support explicit adoption and compare alternatives without side effects. Keep policy history separate from the schedule definition used for replay.
+
+Evaluate weighted points, percentages, consecutive absences, required events and categories with composable conditions. Reuse the evaluator for reports, warnings and cases. Deduplicate actions per tenant, person, step and period by default. Isolate advanced recurrence from historical evaluation. Record an authorized override and notify configured leaders without vetoing the action. Use the [Cantori guidance](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) as editable preset content.
 
 **Policy versions (2027-01-02, #377).** Each configuration saves the complete ladder and ordered steps in `attendance_policy_version`. A version applies from its inclusive effective instant. Later revisions win ties. Read the effective version at the report instant and check permissions at the wall clock. A first configuration covers existing productions. Later production-scoped changes grandfather existing productions unless an administrator explicitly selects them in `attendance_policy_adoption`. Season and rolling rules follow the ensemble. A pre-upgrade ladder has a baseline at migration only. Earlier definitions are unavailable. Saving and comparing versions initiate no follow-up or delivery.
 
