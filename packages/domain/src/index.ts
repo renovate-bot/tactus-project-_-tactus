@@ -3,6 +3,7 @@ export * from './app-origin.ts';
 export * from './attendance-policy.ts';
 export * from './attendance-actions.ts';
 export * from './attendance.ts';
+export * from './attendance-warning.ts';
 export * from './audience/index.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
