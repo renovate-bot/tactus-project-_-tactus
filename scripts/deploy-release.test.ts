@@ -151,7 +151,29 @@ function fixture(change = '') {
     sbom: hash(sbom),
   };
   const record = JSON.stringify(build);
+  const previousStable = { release: 'b'.repeat(40), digest: hash('stable') };
+  const target = { release, digest };
+  const before = [hash('worker'), hash('migration')];
+  const compatibility = {
+    environment: 'staging',
+    runId: build.runId,
+    attempt: build.attempt,
+    target,
+    before,
+    after: before,
+    previousStable,
+    supported: [previousStable],
+    retirements: [],
+    verified: [previousStable, target],
+    rehearsal: {
+      from: before,
+      to: before,
+      migrator: target,
+      passed: [previousStable, target],
+    },
+  };
   const env = {
+    OBSERVED_SCHEMA: JSON.stringify(before),
     GITHUB_REPOSITORY: github.repository,
     GITHUB_REPOSITORY_ID: github.repositoryId,
     GITHUB_REPOSITORY_OWNER_ID: github.ownerId,
@@ -187,7 +209,14 @@ function fixture(change = '') {
   ) {
     return checkRelease(
       [gate, dir],
-      { ...env, ...overrides },
+      {
+        ...env,
+        COMPATIBILITY_RECORD: JSON.stringify({
+          ...compatibility,
+          environment: overrides.GITHUB_JOB ?? env.GITHUB_JOB,
+        }),
+        ...overrides,
+      },
       data,
       clock,
       observed,
@@ -368,6 +397,10 @@ test('rejects changed files even if the manifest remains unchanged', async () =>
 test('rejects stale main, wrong identities, invalid digests and artifacts of other runs or attempts', async () => {
   const { check } = fixture();
   for (const patch of [
+    { OBSERVED_SCHEMA: undefined },
+    { OBSERVED_SCHEMA: JSON.stringify([hash('different schema')]) },
+    { COMPATIBILITY_RECORD: undefined },
+    { COMPATIBILITY_RECORD: '{}' },
     { MAIN_SHA: 'b'.repeat(40) },
     { CHECKOUT_SHA: '' },
     { GITHUB_SHA: release.slice(0, 7) },
@@ -554,6 +587,10 @@ test('only the healthy tagged revision with zero traffic can be promoted after a
     { DEPLOYED_REVISION: 'tactus-api-../../other' },
     { DEPLOYED_REVISION: previous.revision },
     { GITHUB_JOB: 'production' },
+    { OBSERVED_SCHEMA: undefined },
+    { OBSERVED_SCHEMA: JSON.stringify([hash('different schema')]) },
+    { COMPATIBILITY_RECORD: undefined },
+    { COMPATIBILITY_RECORD: '{}' },
     { MAIN_SHA: 'b'.repeat(40) },
     { SMOKE_STARTED_MS: String(requestMs + 1) },
     { SMOKE_STARTED_MS: '1' },
