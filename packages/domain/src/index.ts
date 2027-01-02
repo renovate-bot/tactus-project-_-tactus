@@ -23,6 +23,8 @@ export * from './schedule.ts';
 export * from './structure.ts';
 export * from './taxonomy.ts';
 export * from './mail.ts';
+export * from './mail-consent.ts';
+export * from './mail-circuit.ts';
 export * from './tasks.ts';
 export * from './task-assignment.ts';
 export * from './scheduling.ts';
